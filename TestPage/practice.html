@@ -1,0 +1,196 @@
+<!doctype html>
+<!--
+  practice.html: DeltaMath Assistant's test page. It is NOT DeltaMath: a plain
+  page with the same kind of answer boxes (MathQuill math editors, like the
+  ones DeltaMath's boxes behave like), one question at a time, a Check
+  button that says Correct!/Incorrect, and Next to switch questions.
+
+  Open it in Chrome to test watching, solving and typing without touching a
+  real assignment. "#q5" after the file name opens question 5.
+  window.typePlan(box, plan) and window.boxLatex() let tests drive the boxes.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeltaMath Assistant Practice</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/mathquill/0.10.1/mathquill.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.7.1/jquery.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathquill/0.10.1/mathquill.min.js"></script>
+<style>
+  :root { --text: #1d1d1f; --muted: #6e6e73; --line: #dcdce1; --accent: #2f6fde; --bg: #f5f5f7; }
+  body { margin: 0; font: 17px/1.5 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; color: var(--text); background: var(--bg); }
+  header { display: flex; justify-content: space-between; align-items: center; padding: 12px 28px; background: #fff; border-bottom: 1px solid var(--line); }
+  header b { font-size: 16px; }
+  header span { color: var(--muted); font-size: 14px; }
+  main { max-width: 900px; margin: 28px auto; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 28px 36px; }
+  .prompt { font-size: 19px; margin-bottom: 14px; }
+  .math { font-size: 24px; margin: 8px 0 18px; }
+  .row { display: flex; align-items: center; gap: 10px; margin: 12px 0; font-size: 20px; }
+  .mq-editable-field { min-width: 160px; padding: 6px 10px; border: 1px solid #b8b8c0 !important; border-radius: 6px; background: #fff; font-size: 22px; }
+  .mq-editable-field.mq-focused { box-shadow: 0 0 0 3px rgba(47,111,222,.25); border-color: var(--accent) !important; }
+  .choices label { display: block; padding: 8px 12px; margin: 6px 0; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; font-size: 19px; }
+  .buttons { margin-top: 22px; display: flex; gap: 10px; }
+  button { font: inherit; font-size: 15px; padding: 8px 18px; border-radius: 8px; border: 1px solid var(--line); background: #fff; cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  #feedback { margin-top: 16px; font-size: 18px; font-weight: 600; min-height: 26px; }
+  #feedback.good { color: #248a3d; } #feedback.bad { color: #d70015; }
+  svg text { font: 13px -apple-system, sans-serif; fill: #444; }
+</style>
+</head>
+<body>
+<header><b>Math Practice</b><span id="counter"></span></header>
+<main>
+  <div id="question"></div>
+  <div class="buttons">
+    <button class="primary" id="check">Check Answer</button>
+    <button id="next">Next Problem</button>
+  </div>
+  <div id="feedback"></div>
+</main>
+<script>
+const MQ = MathQuill.getInterface(2);
+
+// Each question: prompt, the math shown, the boxes (label, suffix, accepted
+// answers as LaTeX), or choices. Accepted answers are compared loosely
+// (spaces, \left/\right and braces don't matter).
+const QUESTIONS = [
+  { topic: "Basic algebra", prompt: "Solve for x.", math: "3x+5=20",
+    boxes: [{ label: "x =", answers: ["5"] }] },
+  { topic: "Multi-step equation", prompt: "Solve for x.", math: "2\\left(x-3\\right)+4=3x-7",
+    boxes: [{ label: "x =", answers: ["5"] }] },
+  { topic: "Fractions", prompt: "Solve for x. Give your answer as a fraction in simplest form.", math: "\\frac{2}{3}x-\\frac{1}{4}=\\frac{5}{6}",
+    boxes: [{ label: "x =", answers: ["\\frac{13}{8}", "1\\frac{5}{8}"] }] },
+  { topic: "Exponents", prompt: "Simplify completely.", math: "\\left(2x^3\\right)^2\\cdot x^{-4}",
+    boxes: [{ label: "", answers: ["4x^2"] }] },
+  { topic: "Radicals", prompt: "Simplify.", math: "\\sqrt{72}",
+    boxes: [{ label: "", answers: ["6\\sqrt{2}"] }] },
+  { topic: "Quadratic equation", prompt: "Find all solutions. Separate them with a comma.", math: "x^2-5x-14=0",
+    boxes: [{ label: "x =", answers: ["7,-2", "-2,7"] }] },
+  { topic: "System of equations", prompt: "Solve the system of equations.", math: "2x+3y=12", math2: "x-y=1",
+    boxes: [{ label: "x =", answers: ["3"] }, { label: "y =", answers: ["2"] }] },
+  { topic: "Multiple choice", prompt: "Which expression is equivalent to the one below?", math: "\\left(x+3\\right)^2",
+    choices: ["x^2+9", "x^2+6x+9", "x^2+3x+9", "2x+6"], correct: 1 },
+  { topic: "Graph", prompt: "Use the graph of the line to find its slope and y-intercept.", graph: true,
+    boxes: [{ label: "slope =", answers: ["2"] }, { label: "y-intercept =", answers: ["-1"] }] },
+  { topic: "Trigonometry", prompt: "In a right triangle, tan 35° = x / 10. Find x. Round to the nearest tenth.", math: "\\tan 35^\\circ=\\frac{x}{10}",
+    boxes: [{ label: "x =", answers: ["7.0", "7"] }] },
+  { topic: "Statistics", prompt: "Find the mean of the data set.", math: "4,\\ 8,\\ 15,\\ 16,\\ 23,\\ 42",
+    boxes: [{ label: "mean =", answers: ["18"] }] },
+  { topic: "Inequality", prompt: "Solve the inequality.", math: "-3x+4>19",
+    boxes: [{ label: "", answers: ["x<-5"] }] },
+  { topic: "Factoring", prompt: "Factor completely.", math: "2x^2+7x+3",
+    boxes: [{ label: "", answers: ["(2x+1)(x+3)", "(x+3)(2x+1)"] }] },
+  { topic: "Binomial exponent", prompt: "Simplify.", math: "x^n\\cdot x^{n+1}",
+    boxes: [{ label: "", answers: ["x^{2n+1}", "x^{(2n+1)}"] }] },
+  { topic: "Mixed number", prompt: "Add. Write the answer as a mixed number.", math: "1\\frac{1}{2}+\\frac{2}{3}",
+    boxes: [{ label: "", answers: ["2\\frac{1}{6}"] }] },
+];
+
+let index = 0;
+let fields = [];
+
+function normalize(latex) {
+  return latex.replace(/\\left|\\right|\\cdot|\s|\{|\}/g, "").replace(/\\le/g, "≤").replace(/\\ge/g, "≥");
+}
+
+function graphSVG() {
+  // The line y = 2x − 1 on a grid from −5 to 5.
+  const s = 26, o = 150, cells = [];
+  for (let i = -5; i <= 5; i++) {
+    cells.push(`<line x1="${o + i * s}" y1="${o - 5 * s}" x2="${o + i * s}" y2="${o + 5 * s}" stroke="${i ? '#e3e3e8' : '#555'}"/>`);
+    cells.push(`<line x1="${o - 5 * s}" y1="${o + i * s}" x2="${o + 5 * s}" y2="${o + i * s}" stroke="${i ? '#e3e3e8' : '#555'}"/>`);
+    if (i) cells.push(`<text x="${o + i * s - 4}" y="${o + 15}">${i}</text><text x="${o + 6}" y="${o - i * s + 4}">${i}</text>`);
+  }
+  const x1 = -2, x2 = 3;
+  return `<svg width="300" height="300" viewBox="0 0 300 300">${cells.join("")}
+    <line x1="${o + x1 * s}" y1="${o - (2 * x1 - 1) * s}" x2="${o + x2 * s}" y2="${o - (2 * x2 - 1) * s}" stroke="#2f6fde" stroke-width="3"/>
+    <circle cx="${o}" cy="${o + s}" r="4" fill="#2f6fde"/><circle cx="${o + s}" cy="${o - s}" r="4" fill="#2f6fde"/></svg>`;
+}
+
+function show(i) {
+  index = (i + QUESTIONS.length) % QUESTIONS.length;
+  const q = QUESTIONS[index];
+  document.getElementById("counter").textContent = `Problem ${index + 1} of ${QUESTIONS.length} · ${q.topic}`;
+  let html = `<div class="prompt">${q.prompt}</div>`;
+  if (q.math) html += `<div class="math"><span id="shown"></span></div>`;
+  if (q.math2) html += `<div class="math"><span id="shown2"></span></div>`;
+  if (q.graph) html += graphSVG();
+  if (q.boxes) {
+    q.boxes.forEach((b, n) => {
+      html += `<div class="row"><span>${b.label}</span><span class="box" data-n="${n}"></span></div>`;
+    });
+  }
+  if (q.choices) {
+    html += `<div class="choices">` + q.choices.map((c, n) =>
+      `<label><input type="radio" name="choice" value="${n}"> <span class="choice" data-n="${n}"></span></label>`).join("") + `</div>`;
+  }
+  document.getElementById("question").innerHTML = html;
+  document.getElementById("feedback").textContent = "";
+  document.getElementById("feedback").className = "";
+  if (q.math) MQ.StaticMath(document.getElementById("shown")).latex(q.math);
+  if (q.math2) MQ.StaticMath(document.getElementById("shown2")).latex(q.math2);
+  document.querySelectorAll(".choice").forEach(el => MQ.StaticMath(el).latex(q.choices[+el.dataset.n]));
+  fields = [...document.querySelectorAll(".box")].map(el => MQ.MathField(el, {
+    // Typing + or − leaves an exponent, like DeltaMath's default ("Binomial Exponent" off).
+    charsThatBreakOutOfSupSub: "+-=<>",
+    autoCommands: "pi sqrt nthroot",
+    autoOperatorNames: "sin cos tan log ln",
+    spaceBehavesLikeTab: false,
+  }));
+  history.replaceState(null, "", "#q" + (index + 1));
+  // The cursor starts in the first box (DeltaMath Assistant's self-test types there).
+  if (fields[0]) fields[0].focus();
+}
+
+function check() {
+  const q = QUESTIONS[index], feedback = document.getElementById("feedback");
+  let ok;
+  if (q.choices) {
+    const picked = document.querySelector('input[name="choice"]:checked');
+    ok = picked && +picked.value === q.correct;
+  } else {
+    ok = fields.every((f, n) => q.boxes[n].answers.some(a => normalize(a) === normalize(f.latex())));
+  }
+  feedback.textContent = ok ? "Correct!" : "Incorrect. Try again.";
+  feedback.className = ok ? "good" : "bad";
+}
+
+// For tests: type a key plan into box n with MathQuill's own typing ("→" is the
+// right arrow, "␣" the Space key, which finishes a \command).
+window.typePlan = function (n, plan) {
+  const f = fields[n];
+  f.latex("");
+  for (const ch of plan) {
+    if (ch === "→") f.keystroke("Right");
+    else if (ch === "␣") f.keystroke("Spacebar");
+    else f.typedText(ch);
+  }
+  return f.latex();
+};
+window.boxLatex = () => fields.map(f => f.latex());
+window.showQuestion = n => show(n - 1);
+
+// Test hook: with "?autocheck" in the address, the PAGE presses its own Check
+// button once every box has stayed filled for 2 seconds (to test that DeltaMath
+// Assistant notices "Correct!"). The app itself never presses Check or Submit.
+if (location.search.includes("autocheck")) {
+  let filledSince = null, checkedFor = null;
+  setInterval(() => {
+    const filled = fields.length && fields.every(f => f.latex() !== "");
+    if (!filled) { filledSince = null; return; }
+    filledSince = filledSince || Date.now();
+    if (Date.now() - filledSince > 2000 && checkedFor !== index) { checkedFor = index; check(); }
+  }, 250);
+}
+document.getElementById("check").onclick = check;
+// Changing "#q5" in the address switches question in place (like Next), without reloading.
+window.addEventListener("hashchange", () => {
+  const n = parseInt((location.hash.match(/q(\d+)/) || [])[1]);
+  if (n && n - 1 !== index) show(n - 1);
+});
+document.getElementById("next").onclick = () => show(index + 1);
+show(Math.max(0, (parseInt((location.hash.match(/q(\d+)/) || [])[1]) || 1) - 1));
+</script>
+</body>
+</html>
