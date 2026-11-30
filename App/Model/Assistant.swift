@@ -754,6 +754,19 @@ final class Assistant {
         autoTrace.append("Submit at \(buttonOnScreen)")
         await Mouse.click(at: buttonOnScreen)
 
+        // DeltaMath asks to make sure: press Submit (or its Confirm button) a second time,
+        // unless the answer was already marked.
+        try? await Task.sleep(for: .milliseconds(900))
+        guard stillOn() else { return }
+        if let again = await autoLook(watched),
+           QuestionTracker.feedback(in: QuestionTracker.addedLines(anchor: after.lines, now: again.lines)) == nil,
+           let second = AutoRules.secondSubmitButton(in: again.texts), let window = again.window,
+           let point = AutoRules.screenPoint(CGPoint(x: second.midX, y: second.midY), drawn: again.drawn, window: window),
+           Windows.check(target) == .ready {
+            autoTrace.append("second click at \(point)")
+            await Mouse.click(at: point)
+        }
+
         autoSubmittedID = historyID
         autoStatus = "Clicked Submit Answer…"
 

@@ -58,6 +58,17 @@ struct AutoRulesTests {
         #expect(AutoRules.submitButton(in: twice) == nil)                                       // which one?
     }
 
+    @Test func secondSubmitClick() {
+        let submit = CGRect(x: 0.4, y: 0.7, width: 0.1, height: 0.03)
+        let confirm = CGRect(x: 0.5, y: 0.5, width: 0.1, height: 0.03)
+        // A Confirm button appeared: that one.
+        #expect(AutoRules.secondSubmitButton(in: [ScreenText(text: "Submit Answer", box: submit),
+                                                  ScreenText(text: "Confirm", box: confirm)]) == confirm)
+        // Otherwise Submit Answer again.
+        #expect(AutoRules.secondSubmitButton(in: [ScreenText(text: "Submit Answer", box: submit)]) == submit)
+        #expect(AutoRules.secondSubmitButton(in: [ScreenText(text: "Next Problem", box: confirm)]) == nil)
+    }
+
     @Test func firstBoxNeedsBothSolvesToAgree() {
         // Close together: the middle of the two.
         let close = solution(boxes: [placed("5", 0.40, 0.50)], crossBoxes: [placed("5", 0.42, 0.48)])

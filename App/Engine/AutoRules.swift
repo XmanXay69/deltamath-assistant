@@ -61,6 +61,20 @@ nonisolated enum AutoRules {
         return matches.count == 1 ? matches[0].box : nil
     }
 
+    /// The words on a "make sure" button DeltaMath may show after the first Submit click.
+    static let confirmLabels: Set<String> = ["confirm", "confirm answer", "confirm submit", "yes submit", "submit anyway"]
+
+    /// The button to press the second time: a confirm button if one appeared, else Submit again.
+    static func secondSubmitButton(in texts: [ScreenText]) -> CGRect? {
+        let confirms = texts.filter { confirmLabels.contains(words($0.text)) }
+        if confirms.count == 1 { return confirms[0].box }
+        return submitButton(in: texts)
+    }
+
+    private static func words(_ text: String) -> String {
+        text.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
     /// How far apart (as a fraction of the picture) the two solves may place the same box.
     static let positionTolerance = 0.04
 
