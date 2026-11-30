@@ -3,8 +3,9 @@
 //  Two Accessibility helpers on top of AutoWriter's Windows.swift:
 //    - WindowMatch finds AutoWriter's WindowInfo for the window being
 //      watched, so AutoWriter's "is this window still in front?" check can
-//      guard the typing. (Screenshots identify windows by a number, while
-//      Accessibility has its own handles, so they're matched by app and title.)
+//      guard the typing. Screenshots identify windows by a number and
+//      Accessibility has its own handles; they're matched by that number, or
+//      else by title (without Chrome's "- Google Chrome - <profile>") or place.
 //    - FocusInspector asks the browser where the text cursor is: inside the
 //      web page in a text box, or somewhere else like the address bar.
 //
@@ -12,12 +13,34 @@
 import AppKit
 import ApplicationServices
 
+/// The window number (the one screenshots use) of an Accessibility window.
+/// macOS has no public call for this; this private one is the one window
+/// managers like Rectangle use, and it has been stable for many years.
+@_silgen_name("_AXUIElementGetWindow")
+private func _AXUIElementGetWindow(_ element: AXUIElement, _ windowID: UnsafeMutablePointer<CGWindowID>) -> AXError
+
+enum AXWindowID {
+    static func of(_ element: AXUIElement) -> CGWindowID? {
+        var id: CGWindowID = 0
+        return _AXUIElementGetWindow(element, &id) == .success && id != 0 ? id : nil
+    }
+}
+
 enum WindowMatch {
     /// The Accessibility window for a captured window, or nil if it can't be found.
+    /// (A full-screen window on a Space you're not looking at isn't listed by
+    /// Accessibility; it's found again once you switch to it.)
     static func axWindow(for window: CaptureWindow) -> WindowInfo? {
         let candidates = Windows.allWindows().filter { $0.pid == window.pid && !$0.isMinimized }
-        if let sameTitle = candidates.first(where: { $0.title == window.title }) {
-            return sameTitle
+        // The same window number: exact, whatever its title or place.
+        if let same = candidates.first(where: { AXWindowID.of($0.element) == window.windowID }) {
+            return same
+        }
+        // The same title. Chrome's own title adds "- Google Chrome - <profile>".
+        let title = TitleMatcher.withoutBrowserName(window.title)
+        let sameTitle = candidates.filter { $0.title == window.title || TitleMatcher.withoutBrowserName($0.title) == title }
+        if sameTitle.count == 1 {
+            return sameTitle[0]
         }
         // Titles can differ slightly; fall back to the window in the same place.
         let mainHeight = NSScreen.screens.first?.frame.height ?? 0

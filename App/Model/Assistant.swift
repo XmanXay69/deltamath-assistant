@@ -230,7 +230,7 @@ final class Assistant {
             let frame = try await WindowCapture.capture(window.windowID, sizes: preferences.captureSizes)
             guard started == generation, watched?.windowID == frame.window.windowID else { return }
             captureProblem = nil
-            if frame.window.title != watched?.title { watched = frame.window }
+            if frame.window != watched { watched = frame.window }   // a new title or place
             latestFrame = frame
             if preferences.showPreview { preview = NSImage(cgImage: frame.overview, size: .zero) }
             await handle(frame)
@@ -355,6 +355,7 @@ final class Assistant {
         guard let window = watched else { return }
         do {
             let frame = try await WindowCapture.capture(window.windowID, sizes: preferences.captureSizes)
+            if frame.window.windowID == watched?.windowID && frame.window != watched { watched = frame.window }
             latestFrame = frame
             lastThumbnail = frame.thumbnail
             if preferences.showPreview { preview = NSImage(cgImage: frame.overview, size: .zero) }
@@ -529,7 +530,7 @@ final class Assistant {
     }
 
     /// Types the answer into DeltaMath. Pressed in this app, or with the shortcut while you're in DeltaMath.
-    func enterAnswer(confirmed: Bool = false) {
+    func enterAnswer(confirmed: Bool = false, lookedAgain: Bool = false) {
         guard let solution = current?.solution, !isShowingHistory else {
             notice = "There's no answer to type for the question on screen."
             return
@@ -556,8 +557,21 @@ final class Assistant {
             notice = "That answer was already typed. To type it again, press Type Again in the app."
             return
         }
-        guard let watched, let target = WindowMatch.axWindow(for: watched) else {
-            notice = "Can't find the DeltaMath window to type into. Is it minimized?"
+        guard let watched else {
+            notice = "Choose the DeltaMath window first."
+            return
+        }
+        guard let target = WindowMatch.axWindow(for: watched) else {
+            guard !lookedAgain else {
+                notice = "Can't find the DeltaMath window to type into. Is it minimized?"
+                return
+            }
+            // Most likely full screen on another Space: switch to it, then look again once.
+            NSRunningApplication(processIdentifier: watched.pid)?.activate()
+            Task {
+                try? await Task.sleep(for: .milliseconds(900))
+                enterAnswer(confirmed: true, lookedAgain: true)   // already confirmed if it had to be
+            }
             return
         }
         notice = nil
@@ -673,8 +687,11 @@ final class Assistant {
                     found = window
                     break
                 }
+            } else if captureProblem != nil {
+                autoStatus = "Can't see the DeltaMath window: \(captureProblem ?? "")"
             } else {
-                autoStatus = "Can't find the DeltaMath window. Is it minimized?"
+                // It's there (the screenshots work) but not in view: another Space or full screen.
+                autoStatus = "Waiting for the DeltaMath window to be in front."
             }
             try? await Task.sleep(for: .milliseconds(250))
         }
