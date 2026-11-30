@@ -12,18 +12,31 @@ import Vision
 
 enum ScreenReader {
 
-    /// The lines of text on the picture, top to bottom.
+    /// The lines of text on the picture, top to bottom, without the browser's
+    /// tabs, address bar and bookmarks (QuestionTracker.withoutBrowserBars).
     static func lines(in image: CGImage) async -> [String] {
+        lines(from: QuestionTracker.withoutBrowserBars(await texts(in: image)))
+    }
+
+    /// The text of `texts` as lines, top to bottom, then left to right (like `lines(in:)`).
+    static func lines(from texts: [ScreenText]) -> [String] {
+        texts.sorted {
+            if abs($0.box.minY - $1.box.minY) > 0.01 { return $0.box.minY < $1.box.minY }
+            return $0.box.minX < $1.box.minX
+        }.map(\.text)
+    }
+
+    /// The lines of text and where each one is, as fractions of the picture
+    /// from its top-left corner (for finding the Submit button).
+    static func texts(in image: CGImage) async -> [ScreenText] {
         var request = RecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false   // "3x+5" must stay "3x+5", not become a word
         guard let observations = try? await request.perform(on: image) else { return [] }
-        // Vision measures from the bottom-left; sort top to bottom, then left to right.
-        let sorted = observations.sorted {
-            let a = $0.boundingBox, b = $1.boundingBox
-            if abs(a.origin.y - b.origin.y) > 0.01 { return a.origin.y > b.origin.y }
-            return a.origin.x < b.origin.x
+        return observations.compactMap { observation in
+            guard let text = observation.topCandidates(1).first?.string else { return nil }
+            let box = observation.boundingBox.cgRect   // from the bottom-left
+            return ScreenText(text: text, box: CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height))
         }
-        return sorted.compactMap { $0.topCandidates(1).first?.string }
     }
 }

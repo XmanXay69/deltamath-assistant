@@ -72,6 +72,8 @@ final class Assistant {
     var analysisStarted: Date?
     var needsEntryConfirmation = false
     var notice: String?
+    /// What Auto mode is doing or why it left a question to you (nil when there's nothing to say).
+    var autoStatus: String?
     var shortcutProblems: [String] = []
 
     // MARK: - Internal state
@@ -87,6 +89,14 @@ final class Assistant {
     @ObservationIgnored private var retryAfter = Date.distantPast
     @ObservationIgnored private var lastPermissionCheck = Date.distantPast
     @ObservationIgnored private var registered: [HotKeys.Shortcut] = []
+    @ObservationIgnored private var autoTask: Task<Void, Never>?
+    @ObservationIgnored private var autoRunID = 0
+    @ObservationIgnored private var autoTyping = false
+    @ObservationIgnored private var autoSubmittedID: PersistentIdentifier?
+    /// What the last Auto run decided, step by step (for the self-test report).
+    @ObservationIgnored private(set) var autoTrace: [String] = []
+    /// The screenshot the last Auto run clicked on (for the self-test report).
+    @ObservationIgnored private(set) var autoTraceImage: CGImage?
     /// Recently solved questions, so going back to one doesn't ask Claude again.
     @ObservationIgnored private var recent: [Current] = []
 
@@ -112,6 +122,7 @@ final class Assistant {
     }
 
     func shutdown() {
+        cancelAuto()
         analysisTask?.cancel()
         captureTask?.cancel()
         typer.stop()
@@ -149,6 +160,7 @@ final class Assistant {
     }
 
     func choose(_ window: CaptureWindow) {
+        cancelAuto()
         generation += 1
         analysisTask?.cancel()
         analysisTask = nil
@@ -172,6 +184,7 @@ final class Assistant {
     }
 
     func stopWatching() {
+        cancelAuto()
         generation += 1
         analysisTask?.cancel()
         watched = nil
@@ -199,10 +212,12 @@ final class Assistant {
         guard watched != nil else { return }
         isPaused.toggle()
         if isPaused {
+            cancelAuto()
             activity = .paused
         } else {
             activity = analysisTask == nil ? .watching : activity
             lastCapture = nil
+            startAutoIfReady()
         }
     }
 
@@ -314,6 +329,10 @@ final class Assistant {
         let added = QuestionTracker.addedLines(anchor: current.anchorLines, now: lines)
         guard let feedback = QuestionTracker.feedback(in: added) else { return }
         current.feedback = feedback
+        if current.historyID != nil && current.historyID == autoSubmittedID {
+            autoStatus = feedback == .accepted ? "Submitted. DeltaMath accepted it."
+                                               : "Submitted. DeltaMath marked it wrong, so this one is left to you."
+        }
         if let id = current.historyID, let item = modelContext?.model(for: id) as? HistoryItem {
             item.feedback = feedback.rawValue
             try? modelContext?.save()
@@ -356,6 +375,7 @@ final class Assistant {
     }
 
     private func startAnalysis(_ frame: Frame, lines: [String], force: Bool = false) {
+        cancelAuto()   // a new question: never type the old answer into it
         analysisTask?.cancel()
         generation += 1
         let mine = generation
@@ -438,6 +458,7 @@ final class Assistant {
             existing.anchorThumbnail = frame.thumbnail
             current = existing
             activity = isPaused ? .paused : .watching
+            startAutoIfReady()   // a second look at the same question stopped Auto mode; carry on
             return
         }
 
@@ -455,6 +476,8 @@ final class Assistant {
         shownHistoryID = nil
         typer.reset()
         activity = isPaused ? .paused : .watching
+        autoStatus = nil
+        startAutoIfReady()
     }
 
     private func remember(_ question: Current) {
@@ -541,12 +564,17 @@ final class Assistant {
         let historyID = current?.historyID
         typer.enter(solution.analysis.boxes, into: target, settings: preferences.entrySettings,
                     bringToFront: NSApp.isActive) { [weak self] typer in
-            guard let self, case .finished = typer.state, self.current?.historyID == historyID else { return }
-            self.current?.entered = true
-            if let historyID, let item = self.modelContext?.model(for: historyID) as? HistoryItem {
-                item.entered = true
-                try? self.modelContext?.save()
-            }
+            guard let self, case .finished = typer.state else { return }
+            self.markEntered(historyID)
+        }
+    }
+
+    private func markEntered(_ historyID: PersistentIdentifier?) {
+        guard current?.historyID == historyID else { return }
+        current?.entered = true
+        if let historyID, let item = modelContext?.model(for: historyID) as? HistoryItem {
+            item.entered = true
+            try? modelContext?.save()
         }
     }
 
@@ -561,12 +589,221 @@ final class Assistant {
             (preferences.analyzeShortcut, "Analyze Now", { [weak self] in self?.analyzeNow() }),
             (preferences.pauseShortcut, "Pause / Resume", { [weak self] in self?.togglePause() }),
             (preferences.showShortcut, "Show DeltaMath Assistant", { [weak self] in self?.showMainWindow?() }),
+            (preferences.autoShortcut, "Auto Mode On / Off", { [weak self] in self?.toggleAutoMode() }),
         ]
         for (shortcut, name, action) in wanted {
             if HotKeys.shared.register(shortcut, action: action) {
                 registered.append(shortcut)
             } else {
                 shortcutProblems.append("\(ShortcutText.describe(shortcut)) (\(name)) is taken by another app.")
+            }
+        }
+    }
+
+    // MARK: - Auto mode
+    //
+    //  With Auto mode on, a verified answer is typed and submitted without you
+    //  pressing anything:
+    //    1. waits until the DeltaMath window is in front and you've stopped typing
+    //       and clicking for a moment,
+    //    2. takes a fresh look: still the same question, and one Submit Answer
+    //       button on screen (otherwise it stops before typing anything),
+    //    3. clicks into the first box where both solves saw it (only if the page
+    //       hasn't moved since it was solved),
+    //    4. types and reads back every box (AnswerTyper, the same as Enter Answer;
+    //       it stops if the cursor isn't in an answer box),
+    //    5. finds Submit Answer again and clicks it.
+    //  A new question, pausing, or turning Auto mode off stops it at once; Esc
+    //  stops the typing. Answers that aren't verified are left to you.
+
+    /// Turns Auto mode on or off (the toolbar switch, Settings, the Watch menu, the shortcut).
+    func setAutoMode(_ on: Bool) {
+        preferences.autoMode = on
+        cancelAuto()
+        autoStatus = nil
+        guard on else { return }
+        startAutoIfReady()
+        if autoStatus == nil && autoTask == nil {
+            autoStatus = "On: the next verified answer will be typed and submitted."
+        }
+    }
+
+    func toggleAutoMode() { setAutoMode(!preferences.autoMode) }
+
+    private func cancelAuto() {
+        autoRunID += 1
+        autoTask?.cancel()
+        autoTask = nil
+        if autoTyping { typer.stop() }
+    }
+
+    private func startAutoIfReady() {
+        guard preferences.autoMode, autoTask == nil, !typer.state.isWorking, !isPaused,
+              let current, let solution = current.solution, let historyID = current.historyID else { return }
+        if case .skip(let reason) = AutoRules.decision(for: solution, entered: current.entered, feedback: current.feedback) {
+            autoStatus = reason
+            return
+        }
+        guard hasAccessibility else {
+            autoStatus = "Auto mode needs the Accessibility permission (see the setup screen)."
+            return
+        }
+        autoRunID += 1
+        let runID = autoRunID
+        autoTask = Task { [weak self] in
+            await self?.autoRun(solution, historyID: historyID, runID: runID)
+            if self?.autoRunID == runID { self?.autoTask = nil }
+        }
+    }
+
+    private func autoRun(_ solution: Solution, historyID: PersistentIdentifier, runID: Int) async {
+        func stillOn() -> Bool {
+            !Task.isCancelled && autoRunID == runID && preferences.autoMode && !isPaused && current?.historyID == historyID
+        }
+
+        // 1. DeltaMath in front, and you're not typing or clicking.
+        var found: WindowInfo?
+        while stillOn() {
+            if let watched, let window = WindowMatch.axWindow(for: watched) {
+                if Windows.check(window) != .ready {
+                    autoStatus = "Waiting for the DeltaMath window to be in front."
+                } else if Mouse.secondsSinceInput < 1.5 {
+                    autoStatus = "Waiting for you to stop typing and clicking."
+                } else {
+                    found = window
+                    break
+                }
+            } else {
+                autoStatus = "Can't find the DeltaMath window. Is it minimized?"
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        guard stillOn(), let target = found, let watched else { return }
+
+        // 2. A fresh look before touching anything.
+        autoStatus = "Checking the page…"
+        guard let look = await autoLook(watched), stillOn() else { return }
+        autoTraceImage = look.frame.overview
+        guard showsSolvedQuestion(look.lines) else {
+            let anchor = QuestionTracker.significantLines(current?.anchorLines ?? [])
+            autoTrace = ["missing now: \(QuestionTracker.missingLines(anchor: anchor, now: QuestionTracker.significantLines(look.lines)).sorted())",
+                         "on screen now: \(look.lines)"]
+            autoStatus = "Stopped: the screen shows a different question now."
+            return
+        }
+        guard AutoRules.submitButton(in: look.texts) != nil else {
+            autoStatus = "Stopped before typing: can't see one Submit Answer button. Scroll so it shows, then press \(ShortcutText.describe(preferences.enterShortcut))."
+            return
+        }
+
+        // 3. Into the first box, where both solves saw it, if the page is where it was.
+        let point = AutoRules.firstBoxPoint(solution)
+        let moved = pageMoved(since: current?.anchorThumbnail, now: look.frame.thumbnail)
+        autoTraceImage = look.frame.overview
+        autoTrace = ["box (both solves): \(point.map { "\($0.x), \($0.y)" } ?? "they don't agree or didn't say")",
+                     "page moved since solving: \(moved)",
+                     "window frame \(look.frame.window.frame), on screen \(look.window.map { "\($0)" } ?? "unclear"), drawn part \(look.drawn)"]
+        if let point, !moved, let window = look.window, let onScreen = AutoRules.screenPoint(point, drawn: look.drawn, window: window) {
+            guard Windows.check(target) == .ready else { autoStatus = "Stopped: DeltaMath isn't in front."; return }
+            autoTrace.append("clicked at \(onScreen)")
+            await Mouse.click(at: onScreen)
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+        guard stillOn() else { return }
+
+        // 4. Type and read back.
+        autoStatus = "Typing the answer…"
+        let typed = await autoType(solution.analysis.boxes, into: target)
+        guard stillOn() else { return }
+        guard typed else {
+            autoStatus = "Stopped before submitting (see above). Nothing was submitted."
+            return
+        }
+        markEntered(historyID)
+
+        // 5. Submit Answer, found again (typing can move it).
+        autoStatus = "Submitting…"
+        guard let after = await autoLook(watched), stillOn() else { return }
+        guard showsSolvedQuestion(after.lines), let button = AutoRules.submitButton(in: after.texts),
+              let window = after.window,
+              let buttonOnScreen = AutoRules.screenPoint(CGPoint(x: button.midX, y: button.midY), drawn: after.drawn, window: window) else {
+            autoStatus = "Typed and checked, but not submitted: can't see one Submit Answer button. Press it yourself."
+            return
+        }
+        guard Windows.check(target) == .ready else {
+            autoStatus = "Typed and checked, but not submitted: DeltaMath isn't in front."
+            return
+        }
+        autoTrace.append("Submit at \(buttonOnScreen)")
+        await Mouse.click(at: buttonOnScreen)
+
+        autoSubmittedID = historyID
+        autoStatus = "Clicked Submit Answer…"
+
+        // Did the page react? Read it for a few seconds, looking for Correct / Incorrect
+        // (a small "Correct!" on a big screen is too few pixels to count as a change).
+        var reacted = false
+        for _ in 0..<6 {
+            try? await Task.sleep(for: .seconds(1))
+            guard stillOn(), let look = await autoLook(watched), var question = current else { return }
+            if !QuestionTracker.addedLines(anchor: after.lines, now: look.lines).isEmpty { reacted = true }
+            noticeFeedback(look.lines, in: &question)   // sets the status when it finds one
+            current = question
+            if question.feedback != nil { return }
+        }
+        autoStatus = reacted ? "Submitted. Watching for Correct or Incorrect."
+                             : "Clicked Submit Answer, but the page didn't change. Check it and press Submit yourself."
+        if !reacted { autoSubmittedID = nil }
+    }
+
+    /// A fresh screenshot of the DeltaMath window: its text (with where each line
+    /// is), and where the picture is on screen (nil if that's unclear: no clicking then).
+    private func autoLook(_ window: CaptureWindow) async
+        -> (frame: Frame, texts: [ScreenText], lines: [String], drawn: CGRect, window: CGRect?)? {
+        do {
+            let frame = try await WindowCapture.capture(window.windowID, sizes: preferences.captureSizes)
+            let texts = await ScreenReader.texts(in: frame.full)   // Submit is looked for in all of it
+            let drawn = ImageTools.drawnBounds(of: frame.full)
+            let mainHeight = NSScreen.screens.first?.frame.height ?? 0
+            let screens = NSScreen.screens.map {   // top-left coordinates, like the window's frame
+                CGRect(x: $0.frame.minX, y: mainHeight - $0.frame.maxY, width: $0.frame.width, height: $0.frame.height)
+            }
+            let onScreen = AutoRules.windowOnScreen(frame: frame.window.frame, screens: screens, drawn: drawn,
+                                                    picture: CGSize(width: frame.full.width, height: frame.full.height))
+            return (frame, texts, ScreenReader.lines(from: QuestionTracker.withoutBrowserBars(texts)), drawn, onScreen)
+        } catch let error as CaptureError {
+            autoStatus = "Stopped: \(error.message)"
+        } catch {
+            autoStatus = "Stopped: \(error.localizedDescription)"
+        }
+        return nil
+    }
+
+    private func showsSolvedQuestion(_ lines: [String]) -> Bool {
+        guard let anchor = current?.anchorLines else { return false }
+        return QuestionTracker.sameQuestion(anchor: QuestionTracker.significantLines(anchor),
+                                            now: QuestionTracker.significantLines(lines))
+    }
+
+    /// True if more than a sliver of the window looks different from when it was solved (scrolled, resized).
+    private func pageMoved(since anchor: Thumbnail?, now: Thumbnail?) -> Bool {
+        guard let anchor, let now, anchor.width == now.width, anchor.height == now.height else { return true }
+        let changed = ChangeDetector.changedPixels(anchor, now, tolerance: preferences.pixelTolerance)
+        return Double(changed) > 0.03 * Double(now.width * now.height)
+    }
+
+    /// Types every box with read-back on; true only if every box reads back right.
+    private func autoType(_ boxes: [Analysis.AnswerBox], into target: WindowInfo) async -> Bool {
+        typer.reset()
+        var settings = preferences.entrySettings
+        settings.readBack = true
+        settings.autoAdvance = true
+        autoTyping = true
+        defer { autoTyping = false }
+        return await withCheckedContinuation { continuation in
+            typer.enter(boxes, into: target, settings: settings, bringToFront: false) { typer in
+                guard case .finished = typer.state else { continuation.resume(returning: false); return }
+                continuation.resume(returning: typer.entries.count == boxes.count && typer.entries.allSatisfy { $0.matched == true })
             }
         }
     }

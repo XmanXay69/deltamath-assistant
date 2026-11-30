@@ -16,9 +16,10 @@
 //       the box and tries the simpler way of typing once.
 //    5. Presses Tab to go to the next box and checks it landed in an empty one.
 //
-//  It never presses Return or clicks Submit: you check the boxes and submit.
-//  It stops the moment the DeltaMath window loses focus, a key is held down
-//  for too long, or you press Esc.
+//  It never presses Return or clicks Submit: you check the boxes and submit
+//  (with Auto mode on, the Assistant clicks Submit after a run where every box
+//  read back right). It stops the moment the DeltaMath window loses focus, a key
+//  is held down for too long, or you press Esc.
 //
 
 import AppKit
@@ -86,7 +87,7 @@ final class AnswerTyper {
     /// Types `boxes` into the DeltaMath window, starting at `nextBox`.
     func enter(_ boxes: [Analysis.AnswerBox], into target: WindowInfo, settings: EntrySettings,
                bringToFront: Bool, onDone: @escaping (AnswerTyper) -> Void = { _ in }) {
-        guard task == nil, !boxes.isEmpty else { return }
+        guard task == nil, !boxes.isEmpty else { onDone(self); return }
         if nextBox >= boxes.count {
             nextBox = 0
             entries = []

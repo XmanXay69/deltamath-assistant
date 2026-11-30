@@ -105,6 +105,14 @@ struct MainView: View {
         }
         ToolbarItemGroup(placement: .primaryAction) {
             StatusPill(text: assistant.pill.text, active: assistant.pill.active)
+            Toggle(isOn: Binding(get: { assistant.preferences.autoMode }, set: { assistant.setAutoMode($0) })) {
+                Label("Auto", systemImage: "bolt.fill")
+                    .labelStyle(.titleAndIcon)
+            }
+            .toggleStyle(.button)
+            .help(assistant.preferences.autoMode
+                  ? "Auto mode is on: verified answers are typed and submitted by themselves (\(ShortcutText.describe(assistant.preferences.autoShortcut)))"
+                  : "Auto mode: type and submit verified answers by themselves (\(ShortcutText.describe(assistant.preferences.autoShortcut)))")
             Button {
                 assistant.togglePause()
             } label: {

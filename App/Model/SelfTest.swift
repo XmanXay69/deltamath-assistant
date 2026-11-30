@@ -14,14 +14,22 @@
 //  It never clicks Check Answer or Next. Hands off the keyboard and mouse while it runs.
 //  Usage: --selftest=practice --report=/path.json [--quit]
 //
+//  --selftest=auto does the same with Auto mode instead of Enter Answer: the app
+//  clicks into the first box, types, reads back and clicks the page's Check Answer
+//  button itself; the report says whether "Correct!" was noticed. Auto mode is on
+//  only for this run (the saved setting isn't changed).
+//
 
 import AppKit
 
 enum SelfTest {
 
-    static func run(_ assistant: Assistant, report path: String) async {
-        var report: [String: Any] = ["started": Date().description]
+    static func run(_ assistant: Assistant, report path: String, auto: Bool = false) async {
+        var report: [String: Any] = ["started": Date().description, "mode": auto ? "auto" : "enter answer"]
+        // Watching the practice page makes it the "last window"; put back the one you use.
+        let lastWindow = UserDefaults.standard.stringArray(forKey: "lastWindow")
         defer {
+            if let lastWindow { UserDefaults.standard.set(lastWindow, forKey: "lastWindow") }
             if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
                 try? data.write(to: URL(fileURLWithPath: path))
             }
@@ -35,11 +43,21 @@ enum SelfTest {
 
         // 1. Find and watch the practice page.
         await assistant.refreshWindows()
-        guard let window = assistant.availableWindows.first(where: { $0.title.contains("DeltaMath Assistant Practice") }) else {
+        // The practice window in front if there are several.
+        let practice = assistant.availableWindows.filter { $0.title.contains("DeltaMath Assistant Practice") }
+        let inFront = practice.first { candidate in
+            WindowMatch.axWindow(for: candidate).map { Windows.check($0) == .ready } ?? false
+        }
+        guard let window = inFront ?? practice.first else {
             report["error"] = "Open TestPage/practice.html in a browser first (no window titled \"DeltaMath Assistant Practice\")."
             return
         }
         report["window"] = window.label
+        if auto {
+            assistant.setAutoMode(true)
+            // On for this run only: keep the saved setting as it was.
+            UserDefaults.standard.set(false, forKey: "autoMode")
+        }
         assistant.choose(window)
 
         // 2. Wait for the solution (accuracy first, so this can take a minute),
@@ -77,6 +95,12 @@ enum SelfTest {
         }
 
         // 3 and 4. Type and read back. The test page is this app's own, so no confirmation.
+        if auto {
+            // The test's own page: bring it to the front (Auto mode itself never does this).
+            if let target = WindowMatch.axWindow(for: window) { Windows.bringToFront(target) }
+            await runAuto(assistant, into: &report, path: path)
+            return
+        }
         assistant.enterAnswer(confirmed: true)
         let typingStarted = Date()
         try? await Task.sleep(for: .milliseconds(300))
@@ -104,5 +128,46 @@ enum SelfTest {
         }
         report["feedback"] = assistant.current?.feedback?.rawValue ?? "none noticed"
         report["feedbackSeconds"] = Int(Date().timeIntervalSince(waiting))
+    }
+
+    /// Auto mode does the typing and the clicking; this only watches and writes down what happened.
+    private static func runAuto(_ assistant: Assistant, into report: inout [String: Any], path: String) async {
+        let started = Date()
+        var statuses: [String] = []
+        func note() {
+            let now = assistant.autoStatus ?? "-"
+            if statuses.last?.hasSuffix(now) != true { statuses.append("\(Int(Date().timeIntervalSince(started)))s \(now)") }
+        }
+        // Until it submits, gives up, or a minute passes.
+        while Date().timeIntervalSince(started) < 60 {
+            note()
+            let status = assistant.autoStatus ?? ""
+            if status.hasPrefix("Submitted") || status.hasPrefix("Stopped") || status.hasPrefix("Typed and checked")
+                || status.hasPrefix("Clicked Submit Answer, but") || status.contains("left to you") { break }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        report["boxes"] = assistant.typer.entries.map {
+            ["box": $0.index + 1, "answer": $0.answer, "shown": $0.shown, "matched": $0.matched.map { $0 ? "yes" : "no" } ?? "not read"] as [String: Any]
+        }
+        report["typing"] = String(describing: assistant.typer.state)
+        let submitted = (assistant.autoStatus ?? "").hasPrefix("Submitted")
+        report["submitted"] = submitted
+        report["submitSeconds"] = Int(Date().timeIntervalSince(started))
+        if submitted {
+            let waiting = Date()
+            while assistant.current?.feedback == nil && Date().timeIntervalSince(waiting) < 25 {
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+            note()
+            report["feedback"] = assistant.current?.feedback?.rawValue ?? "none noticed"
+            report["feedbackSeconds"] = Int(Date().timeIntervalSince(waiting))
+        }
+        report["autoStatuses"] = statuses
+        report["autoTrace"] = assistant.autoTrace
+        if let image = assistant.autoTraceImage {
+            try? ImageTools.writePNG(image, to: URL(fileURLWithPath: path + ".png"))
+        }
+        report["passed"] = submitted && assistant.current?.feedback == .accepted
+        assistant.setAutoMode(false)
     }
 }

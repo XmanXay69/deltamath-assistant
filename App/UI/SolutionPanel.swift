@@ -147,7 +147,22 @@ struct SolutionPanel: View {
                 Divider().overlay(Theme.border).padding(.vertical, 2)
                 entrySection(solution)
             }
+            if assistant.preferences.autoMode && !assistant.isShowingHistory {
+                autoLine
+            }
         }
+    }
+
+    /// What Auto mode is doing, or why it left this question to you.
+    private var autoLine: some View {
+        Label {
+            Text(assistant.autoStatus ?? "Auto mode is on.")
+        } icon: {
+            Image(systemName: "bolt.fill")
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(Theme.accent)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func boxRow(_ box: Analysis.AnswerBox, index: Int, count: Int) -> some View {
@@ -242,8 +257,13 @@ struct SolutionPanel: View {
                     .frame(maxWidth: 260)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Click the first answer box in DeltaMath, then press")
-                    Text("\(ShortcutText.describe(assistant.preferences.enterShortcut)) there, or this button.")
+                    if assistant.preferences.autoMode {
+                        Text("Auto mode types and submits verified answers by itself.")
+                        Text("\(ShortcutText.describe(assistant.preferences.autoShortcut)) turns it off. Esc stops typing.")
+                    } else {
+                        Text("Click the first answer box in DeltaMath, then press")
+                        Text("\(ShortcutText.describe(assistant.preferences.enterShortcut)) there, or this button.")
+                    }
                 }
                 .font(.system(size: 11))
                 .foregroundStyle(Theme.secondary)

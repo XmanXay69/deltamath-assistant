@@ -60,9 +60,9 @@ enum LaunchOptions {
             return true
         }
         if let test = value("selftest") {
-            guard test == "practice" else { return false }
+            guard test == "practice" || test == "auto" else { return false }
             assistant.begin()
-            await SelfTest.run(assistant, report: value("report") ?? "/tmp/deltamath-selftest.json")
+            await SelfTest.run(assistant, report: value("report") ?? "/tmp/deltamath-selftest.json", auto: test == "auto")
             if shouldQuit { NSApp.terminate(nil) }
             return true
         }

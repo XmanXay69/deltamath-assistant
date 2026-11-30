@@ -15,6 +15,8 @@
 //    --selftest=practice --report=/path.json
 //        watches the practice page in the browser, solves it, types the answers and
 //        reads them back (needs both permissions; hands off while it runs)
+//    --selftest=auto --report=/path.json
+//        the same in Auto mode: it also clicks into the box and on Check Answer itself
 //    --permission-status=/path.txt    which permissions are on
 //    --quit                           quit when done
 //
@@ -78,6 +80,8 @@ struct DeltaMathAssistantApp: App {
                 Button("Stop Typing") { assistant.typer.stop() }
                     .keyboardShortcut(".")
                     .disabled(!assistant.typer.state.isWorking)
+                Toggle("Auto Mode", isOn: Binding(get: { assistant.preferences.autoMode },
+                                                  set: { assistant.setAutoMode($0) }))
             }
         }
 
@@ -87,6 +91,7 @@ struct DeltaMathAssistantApp: App {
                 .onChange(of: assistant.preferences.analyzeShortcut) { assistant.registerShortcuts() }
                 .onChange(of: assistant.preferences.pauseShortcut) { assistant.registerShortcuts() }
                 .onChange(of: assistant.preferences.showShortcut) { assistant.registerShortcuts() }
+                .onChange(of: assistant.preferences.autoShortcut) { assistant.registerShortcuts() }
         }
     }
 }

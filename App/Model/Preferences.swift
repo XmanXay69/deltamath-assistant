@@ -50,12 +50,15 @@ final class Preferences {
     var replaceExisting: Bool { didSet { save(replaceExisting, "replaceExisting") } }
     /// Ask before typing an answer that isn't verified.
     var confirmUnverified: Bool { didSet { save(confirmUnverified, "confirmUnverified") } }
+    /// Auto mode: type and submit verified answers without being asked. Off until you turn it on.
+    var autoMode: Bool { didSet { save(autoMode, "autoMode") } }
 
     // MARK: Shortcuts
     var enterShortcut: HotKeys.Shortcut { didSet { save(enterShortcut, "enterShortcut") } }
     var analyzeShortcut: HotKeys.Shortcut { didSet { save(analyzeShortcut, "analyzeShortcut") } }
     var pauseShortcut: HotKeys.Shortcut { didSet { save(pauseShortcut, "pauseShortcut") } }
     var showShortcut: HotKeys.Shortcut { didSet { save(showShortcut, "showShortcut") } }
+    var autoShortcut: HotKeys.Shortcut { didSet { save(autoShortcut, "autoShortcut") } }
 
     // MARK: Appearance
     var appearance: AppearanceChoice { didSet { save(appearance.rawValue, "appearance"); applyAppearance() } }
@@ -72,6 +75,7 @@ final class Preferences {
     static let defaultAnalyze = HotKeys.Shortcut(keyCode: kVK_ANSI_R, modifiers: controlKey | optionKey | cmdKey)
     static let defaultPause = HotKeys.Shortcut(keyCode: kVK_ANSI_M, modifiers: controlKey | optionKey | cmdKey)
     static let defaultShow = HotKeys.Shortcut(keyCode: kVK_ANSI_D, modifiers: controlKey | optionKey | cmdKey)
+    static let defaultAuto = HotKeys.Shortcut(keyCode: kVK_ANSI_A, modifiers: controlKey | optionKey | cmdKey)
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -99,10 +103,12 @@ final class Preferences {
         autoAdvance = value("autoAdvance", true)
         replaceExisting = value("replaceExisting", true)
         confirmUnverified = value("confirmUnverified", true)
+        autoMode = value("autoMode", false)
         enterShortcut = shortcut("enterShortcut", Self.defaultEnter)
         analyzeShortcut = shortcut("analyzeShortcut", Self.defaultAnalyze)
         pauseShortcut = shortcut("pauseShortcut", Self.defaultPause)
         showShortcut = shortcut("showShortcut", Self.defaultShow)
+        autoShortcut = shortcut("autoShortcut", Self.defaultAuto)
         appearance = AppearanceChoice(rawValue: value("appearance", "dark")) ?? .dark
         showPreview = value("showPreview", true)
         textSize = TextSize(rawValue: value("textSize", "regular")) ?? .regular
@@ -146,6 +152,7 @@ final class Preferences {
         analyzeShortcut = Self.defaultAnalyze
         pauseShortcut = Self.defaultPause
         showShortcut = Self.defaultShow
+        autoShortcut = Self.defaultAuto
     }
 
     // MARK: - Saving

@@ -56,6 +56,9 @@ nonisolated enum Prompts {
     - If one box holds several answers (like all solutions of an equation), separate them with commas.
     - answer_plain is the same answer in calculator syntax (see below), or "" if it isn't a \
     number, expression, list or inequality.
+    - x and y: where the middle of the empty box is in screen.png, as fractions of that picture's \
+    width and height measured from its top-left corner (0 to 1). Measure on screen.png, not on the \
+    closer views.
     Multiple choice: list every choice in screen order and label them A, B, C, D... in that order \
     (even if the screen shows other labels or none). Mark the correct one(s).
     """
@@ -172,6 +175,8 @@ nonisolated enum Prompts {
             "suffix": string("Text just after the box, like \"cm\"; empty if none"),
             "answer_latex": string("Exactly what goes in the box, in LaTeX"),
             "answer_plain": string("The same answer in calculator syntax, or empty"),
+            "x": ["type": "number", "description": "Middle of the box in screen.png, fraction of its width from the left"],
+            "y": ["type": "number", "description": "Middle of the box in screen.png, fraction of its height from the top"],
         ])
     }
 

@@ -144,7 +144,15 @@ struct SettingsView: View {
                 Toggle("Clear boxes that already have something in them", isOn: $preferences.replaceExisting)
                 Toggle("Ask before typing an answer that isn't verified", isOn: $preferences.confirmUnverified)
             } footer: {
-                Text("Typing uses AutoWriter's keyboard and window code. It only types into the DeltaMath window, stops if you switch away or press Esc, and never presses Submit.")
+                Text("Typing uses AutoWriter's keyboard and window code. It only types into the DeltaMath window, stops if you switch away or press Esc, and only presses Submit in Auto mode.")
+            }
+            Section {
+                Toggle("Type and submit verified answers by themselves",
+                       isOn: Binding(get: { preferences.autoMode }, set: { assistant.setAutoMode($0) }))
+            } header: {
+                Text("Auto mode")
+            } footer: {
+                Text("Only answers marked Verified. It waits until DeltaMath is in front and you've stopped typing, clicks into the first box, types and reads back every box, then clicks Submit Answer. Multiple choice, graphs and anything not verified are left to you. Esc stops the typing; \(ShortcutText.describe(preferences.autoShortcut)) turns Auto mode off.")
             }
             Section("Permission") {
                 LabeledContent("Accessibility", value: assistant.hasAccessibility ? "On" : "Off")
@@ -193,6 +201,7 @@ private struct ShortcutsTab: View {
                 row("Analyze Now", id: "analyze", value: $preferences.analyzeShortcut)
                 row("Pause / Resume Watching", id: "pause", value: $preferences.pauseShortcut)
                 row("Show DeltaMath Assistant", id: "show", value: $preferences.showShortcut)
+                row("Auto Mode On / Off", id: "auto", value: $preferences.autoShortcut)
                 LabeledContent("Stop Typing", value: "Esc (while typing)")
             } footer: {
                 Text("These work while DeltaMath is in front. Click a shortcut, then press the new keys (with ⌘, ⌥ or ⌃). Esc cancels.")
@@ -223,7 +232,8 @@ private struct ShortcutsTab: View {
         recording = id
         // While recording, the app's own shortcuts are off so they can be chosen again.
         for shortcut in [assistant.preferences.enterShortcut, assistant.preferences.analyzeShortcut,
-                         assistant.preferences.pauseShortcut, assistant.preferences.showShortcut] {
+                         assistant.preferences.pauseShortcut, assistant.preferences.showShortcut,
+                         assistant.preferences.autoShortcut] {
             HotKeys.shared.unregister(shortcut)
         }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in

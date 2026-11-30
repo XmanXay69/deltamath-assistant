@@ -142,6 +142,33 @@ enum WindowCapture {
 /// Resizing, cutting and saving pictures.
 nonisolated enum ImageTools {
 
+    /// The part of a screenshot the window was actually drawn in, as fractions of
+    /// the picture (the rest is see-through). The whole picture if it's all drawn.
+    static func drawnBounds(of image: CGImage) -> CGRect {
+        let width = image.width, height = image.height
+        guard width > 0, height > 0,
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = context.data else { return CGRect(x: 0, y: 0, width: 1, height: 1) }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let pixels = data.bindMemory(to: UInt8.self, capacity: width * height * 4)
+        // In the bitmap, row 0 is the top of the picture.
+        func drawn(_ x: Int, _ y: Int) -> Bool { pixels[(y * width + x) * 4 + 3] > 8 }
+        var minX = width, maxX = -1, minY = height, maxY = -1
+        let step = 2
+        for y in stride(from: 0, to: height, by: step) {
+            for x in stride(from: 0, to: width, by: step) where drawn(x, y) {
+                minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
+            }
+        }
+        guard maxX >= minX, maxY >= minY else { return CGRect(x: 0, y: 0, width: 1, height: 1) }
+        let w = Double(width), h = Double(height)
+        return CGRect(x: Double(minX) / w, y: Double(minY) / h,
+                      width: Double(min(maxX + step, width) - minX) / w, height: Double(min(maxY + step, height) - minY) / h)
+    }
+
+
     /// The image shrunk (never enlarged) to fit the size limits.
     static func fit(_ image: CGImage, sizes: CaptureSizes) -> CGImage {
         let width = Double(image.width), height = Double(image.height)

@@ -29,7 +29,8 @@ nonisolated enum QuestionTracker {
     /// Lowercase, no spaces, one kind of minus sign, so the same text reads the same twice.
     static func normalize(_ line: String) -> String {
         var text = line.lowercased()
-        for (from, to) in [("−", "-"), ("–", "-"), ("—", "-"), ("×", "x"), ("·", "*"), ("’", "'")] {
+        // Bullets used as separators ("Problem 7 of 15 • Systems") read as "•" or "-".
+        for (from, to) in [("−", "-"), ("–", "-"), ("—", "-"), ("•", "-"), ("∙", "-"), ("×", "x"), ("·", "*"), ("’", "'")] {
             text = text.replacingOccurrences(of: from, with: to)
         }
         return text.filter { !$0.isWhitespace }
@@ -48,14 +49,46 @@ nonisolated enum QuestionTracker {
         return result
     }
 
+    /// The text without the browser's own bars: tabs, the address bar and the
+    /// bookmarks bar under it. Their titles and icons read a little differently
+    /// in every screenshot (an icon becomes "6"), which would look like a new
+    /// question. Everything down to the address line, plus a bookmarks bar's
+    /// height below it, is left out. With no address line in sight, nothing is.
+    static func withoutBrowserBars(_ texts: [ScreenText]) -> [ScreenText] {
+        let address = texts.filter { $0.box.maxY < 0.3 && looksLikeAddress($0.text) }.min { $0.box.minY < $1.box.minY }
+        guard let address else { return texts }
+        let barsEnd = address.box.maxY + 2.6 * address.box.height
+        return texts.filter { $0.box.midY > barsEnd }
+    }
+
+    /// "deltamath.com/app/…", "https://…", "127.0.0.1:8765/…"
+    static func looksLikeAddress(_ text: String) -> Bool {
+        let text = text.lowercased().filter { !$0.isWhitespace }
+        if text.contains("://") { return true }
+        return text.contains(/^[^a-z0-9]{0,3}([a-z0-9-]+\.)+(com|org|net|edu|io|app|gov|us|co)(\/|:|$)/)
+            || text.contains(/^[^0-9]{0,3}\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(:\d+)?\//)
+            || text.contains(/^[^a-z]{0,3}localhost:\d+/)
+    }
+
     /// Anchor lines that are no longer on screen.
     static func missingLines(anchor: Set<String>, now: Set<String>) -> Set<String> {
         anchor.subtracting(now)
     }
 
-    /// True when the question that was solved is still the one on screen.
+    /// True when the question that was solved is still the one on screen: every
+    /// line with math in it is still there, exactly. Of the other lines with numbers
+    /// ("Problem 7 of 15"), up to a third may read differently: text recognition
+    /// sometimes reads the same words a little differently.
     static func sameQuestion(anchor: Set<String>, now: Set<String>) -> Bool {
-        missingLines(anchor: anchor, now: now).isEmpty
+        let missing = missingLines(anchor: anchor, now: now)
+        if missing.contains(where: hasMath) { return false }
+        let others = anchor.filter { !hasMath($0) }
+        return Double(missing.count) <= Double(others.count) / 3
+    }
+
+    /// A line with an equation, inequality, exponent, fraction or root in it.
+    static func hasMath(_ line: String) -> Bool {
+        line.contains { "=+<>^/√π≤≥".contains($0) }
     }
 
     /// Whether new lines on screen say the answer was right or wrong.

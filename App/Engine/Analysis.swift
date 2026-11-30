@@ -8,6 +8,7 @@
 //  the history keep a copy of each solution.
 //
 
+import CoreGraphics
 import Foundation
 
 /// The topics DeltaMath Assistant sorts questions into.
@@ -75,6 +76,15 @@ nonisolated struct Analysis: Codable, Equatable, Sendable {
         var answerLatex: String
         /// The same answer in calculator syntax, for checking (empty if it isn't a number or expression).
         var answerPlain: String
+        /// Where the box's middle is in the screenshot, as fractions of its width and
+        /// height from the top-left (Auto mode clicks there). Missing in older history.
+        var x: Double? = nil
+        var y: Double? = nil
+
+        var position: CGPoint? {
+            guard let x, let y, (0...1).contains(x), (0...1).contains(y) else { return nil }
+            return CGPoint(x: x, y: y)
+        }
     }
 
     nonisolated struct Choice: Codable, Equatable, Sendable {
