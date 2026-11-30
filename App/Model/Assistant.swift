@@ -92,6 +92,8 @@ final class Assistant {
     @ObservationIgnored private var autoTask: Task<Void, Never>?
     @ObservationIgnored private var autoRunID = 0
     @ObservationIgnored private var autoTyping = false
+    /// True while Auto mode clicks and types: the screen changes then are its own doing.
+    @ObservationIgnored private var autoActing = false
     @ObservationIgnored private var autoSubmittedID: PersistentIdentifier?
     /// What the last Auto run decided, step by step (for the self-test report).
     @ObservationIgnored private(set) var autoTrace: [String] = []
@@ -256,6 +258,12 @@ final class Assistant {
 
     private func handle(_ frame: Frame) async {
         guard let thumbnail = frame.thumbnail else { return }
+        // The app is typing or clicking: those changes are its own, not a new question.
+        if typer.state.isWorking || autoActing {
+            lastThumbnail = thumbnail
+            changePendingSince = nil
+            return
+        }
         let changed = ChangeDetector.changed(lastThumbnail, thumbnail, settings: preferences.changeSettings)
         lastThumbnail = thumbnail
         if changed {
@@ -576,11 +584,34 @@ final class Assistant {
         }
         notice = nil
         let historyID = current?.historyID
-        typer.enter(solution.analysis.boxes, into: target, settings: preferences.entrySettings,
+        var settings = preferences.entrySettings
+        let submit = preferences.autoMode && settings.readBack   // Auto mode: Enter Answer submits too
+        settings.submitsAfter = submit
+        typer.enter(solution.analysis.boxes, into: target, settings: settings,
                     bringToFront: NSApp.isActive) { [weak self] typer in
             guard let self, case .finished = typer.state else { return }
             self.markEntered(historyID)
+            guard let historyID else { return }
+            if submit && typer.entries.allSatisfy({ $0.matched == true }) {
+                self.cancelAuto()
+                self.autoRunID += 1
+                let runID = self.autoRunID
+                self.autoTask = Task { [weak self] in
+                    await self?.autoSubmit(target: target, watched: watched, historyID: historyID, runID: runID)
+                    if self?.autoRunID == runID { self?.autoTask = nil }
+                }
+            } else {
+                Task { [weak self] in await self?.refreshAnchor(watched, historyID) }
+            }
         }
+    }
+
+    /// After typing: the screen with the answers in it becomes the question's
+    /// reference, so the typed answers don't look like a new question.
+    private func refreshAnchor(_ watched: CaptureWindow, _ historyID: PersistentIdentifier) async {
+        guard let look = await autoLook(watched), current?.historyID == historyID else { return }
+        current?.anchorLines = look.lines
+        current?.anchorThumbnail = look.frame.thumbnail
     }
 
     private func markEntered(_ historyID: PersistentIdentifier?) {
@@ -714,6 +745,8 @@ final class Assistant {
         }
 
         // 3. Into the first box, where both solves saw it, if the page is where it was.
+        autoActing = true
+        defer { autoActing = false }
         let point = AutoRules.firstBoxPoint(solution)
         let moved = pageMoved(since: current?.anchorThumbnail, now: look.frame.thumbnail)
         autoTraceImage = look.frame.overview
@@ -738,11 +771,26 @@ final class Assistant {
         }
         markEntered(historyID)
 
-        // 5. Submit Answer, found again (typing can move it).
+        // 5. Submit.
+        await autoSubmit(target: target, watched: watched, historyID: historyID, runID: runID)
+    }
+
+    private func autoStillOn(_ runID: Int, _ historyID: PersistentIdentifier) -> Bool {
+        !Task.isCancelled && autoRunID == runID && preferences.autoMode && !isPaused && current?.historyID == historyID
+    }
+
+    /// Clicks Submit Answer (twice: once more to make sure) after every box was typed
+    /// and read back right, then reads Correct / Incorrect off the page.
+    private func autoSubmit(target: WindowInfo, watched: CaptureWindow, historyID: PersistentIdentifier, runID: Int) async {
+        autoActing = true
+        defer { autoActing = false }
         autoStatus = "Submitting…"
-        guard let after = await autoLook(watched), stillOn() else { return }
-        guard showsSolvedQuestion(after.lines), let button = AutoRules.submitButton(in: after.texts),
-              let window = after.window,
+        guard let after = await autoLook(watched), autoStillOn(runID, historyID) else { return }
+        // The screen with your answers in it is the question from now on: a box that
+        // now reads "x = 3" isn't a new question.
+        current?.anchorLines = after.lines
+        current?.anchorThumbnail = after.frame.thumbnail
+        guard let button = AutoRules.submitButton(in: after.texts), let window = after.window,
               let buttonOnScreen = AutoRules.screenPoint(CGPoint(x: button.midX, y: button.midY), drawn: after.drawn, window: window) else {
             autoStatus = "Typed and checked, but not submitted: can't see one Submit Answer button. Press it yourself."
             return
@@ -757,7 +805,7 @@ final class Assistant {
         // DeltaMath asks to make sure: press Submit (or its Confirm button) a second time,
         // unless the answer was already marked.
         try? await Task.sleep(for: .milliseconds(900))
-        guard stillOn() else { return }
+        guard autoStillOn(runID, historyID) else { return }
         if let again = await autoLook(watched),
            QuestionTracker.feedback(in: QuestionTracker.addedLines(anchor: after.lines, now: again.lines)) == nil,
            let second = AutoRules.secondSubmitButton(in: again.texts), let window = again.window,
@@ -775,7 +823,7 @@ final class Assistant {
         var reacted = false
         for _ in 0..<6 {
             try? await Task.sleep(for: .seconds(1))
-            guard stillOn(), let look = await autoLook(watched), var question = current else { return }
+            guard autoStillOn(runID, historyID), let look = await autoLook(watched), var question = current else { return }
             if !QuestionTracker.addedLines(anchor: after.lines, now: look.lines).isEmpty { reacted = true }
             noticeFeedback(look.lines, in: &question)   // sets the status when it finds one
             current = question
@@ -828,6 +876,7 @@ final class Assistant {
         var settings = preferences.entrySettings
         settings.readBack = true
         settings.autoAdvance = true
+        settings.submitsAfter = true
         autoTyping = true
         defer { autoTyping = false }
         return await withCheckedContinuation { continuation in

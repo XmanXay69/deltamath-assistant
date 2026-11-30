@@ -36,6 +36,8 @@ nonisolated struct EntrySettings: Equatable, Sendable {
     var autoAdvance = true
     /// Clear a box that already has something in it.
     var replaceExisting = true
+    /// Auto mode clicks Submit right after (only changes the message at the end).
+    var submitsAfter = false
 }
 
 /// How one box went.
@@ -202,7 +204,8 @@ final class AnswerTyper {
         }
         nextBox = boxes.count
         let checked = settings.readBack ? " and checked" : ""
-        state = .finished(boxes.count > 1 ? "All \(boxes.count) answers typed\(checked). Look them over, then submit." : "Answer typed\(checked). Look it over, then submit.")
+        let next = settings.submitsAfter ? "Submitting…" : (boxes.count > 1 ? "Look them over, then submit." : "Look it over, then submit.")
+        state = .finished(boxes.count > 1 ? "All \(boxes.count) answers typed\(checked). \(next)" : "Answer typed\(checked). \(next)")
     }
 
     /// Presses the keys of a plan, checking before every key that it's still safe.
