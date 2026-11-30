@@ -66,9 +66,23 @@ nonisolated enum AutoRules {
 
     /// The button to press the second time: a confirm button if one appeared, else Submit again.
     static func secondSubmitButton(in texts: [ScreenText]) -> CGRect? {
+        if let yes = yesButton(in: texts) { return yes }
         let confirms = texts.filter { confirmLabels.contains(words($0.text)) }
         if confirms.count == 1 { return confirms[0].box }
         return submitButton(in: texts)
+    }
+
+    /// DeltaMath's "Verify Solution: Are you sure…?" box: its Yes button. Only
+    /// while such a question is on screen, and only a button that says just "Yes".
+    static func yesButton(in texts: [ScreenText]) -> CGRect? {
+        let asking = texts.contains {
+            let line = words($0.text)
+            return line.contains("are you sure") || line.contains("verify solution") || line.contains("verify your")
+                || line.contains("submit this answer")
+        }
+        guard asking else { return nil }
+        let yes = texts.filter { ["yes", "yes submit", "yes i m sure", "yes im sure"].contains(words($0.text)) }
+        return yes.count == 1 ? yes[0].box : nil
     }
 
     private static func words(_ text: String) -> String {

@@ -802,18 +802,25 @@ final class Assistant {
         autoTrace.append("Submit at \(buttonOnScreen)")
         await Mouse.click(at: buttonOnScreen)
 
-        // DeltaMath asks to make sure: press Submit (or its Confirm button) a second time,
-        // unless the answer was already marked.
-        try? await Task.sleep(for: .milliseconds(900))
-        guard autoStillOn(runID, historyID) else { return }
-        if let again = await autoLook(watched),
-           QuestionTracker.feedback(in: QuestionTracker.addedLines(anchor: after.lines, now: again.lines)) == nil,
-           let second = AutoRules.secondSubmitButton(in: again.texts), let window = again.window,
-           let point = AutoRules.screenPoint(CGPoint(x: second.midX, y: second.midY), drawn: again.drawn, window: window),
-           Windows.check(target) == .ready {
-            autoTrace.append("second click at \(point)")
-            await Mouse.click(at: point)
+        // DeltaMath asks to make sure ("Verify Solution: Are you sure…?" with No / Yes):
+        // watch for that box for a few seconds and press Yes. If no such box shows up
+        // and the answer isn't marked yet, press Submit (or a Confirm button) once more.
+        var secondDone = false
+        for attempt in 0..<5 {
+            try? await Task.sleep(for: .milliseconds(700))
+            guard autoStillOn(runID, historyID), let again = await autoLook(watched) else { return }
+            if QuestionTracker.feedback(in: QuestionTracker.addedLines(anchor: after.lines, now: again.lines)) != nil { break }
+            let button = AutoRules.yesButton(in: again.texts) ?? (attempt == 4 ? AutoRules.secondSubmitButton(in: again.texts) : nil)
+            if let button, let window = again.window,
+               let point = AutoRules.screenPoint(CGPoint(x: button.midX, y: button.midY), drawn: again.drawn, window: window),
+               Windows.check(target) == .ready {
+                autoTrace.append("second click at \(point)")
+                await Mouse.click(at: point)
+                secondDone = true
+                break
+            }
         }
+        if !secondDone { autoTrace.append("no second click needed") }
 
         autoSubmittedID = historyID
         autoStatus = "Clicked Submit Answer…"

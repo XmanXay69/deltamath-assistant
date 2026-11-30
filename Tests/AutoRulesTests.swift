@@ -69,6 +69,19 @@ struct AutoRulesTests {
         #expect(AutoRules.secondSubmitButton(in: [ScreenText(text: "Next Problem", box: confirm)]) == nil)
     }
 
+    /// DeltaMath's "Verify Solution" box: Yes is pressed, never No, and only while it's asking.
+    @Test func verifySolutionYes() {
+        let yes = CGRect(x: 0.55, y: 0.6, width: 0.05, height: 0.03)
+        let dialog = [ScreenText(text: "Verify Solution", box: CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.03)),
+                      ScreenText(text: "Are you sure you want to submit this answer?", box: CGRect(x: 0.4, y: 0.45, width: 0.3, height: 0.03)),
+                      ScreenText(text: "No", box: CGRect(x: 0.42, y: 0.6, width: 0.05, height: 0.03)),
+                      ScreenText(text: "Yes", box: yes)]
+        #expect(AutoRules.yesButton(in: dialog) == yes)
+        #expect(AutoRules.secondSubmitButton(in: dialog + [ScreenText(text: "Submit Answer", box: .zero)]) == yes)
+        // A "Yes" with nothing asking isn't pressed.
+        #expect(AutoRules.yesButton(in: [ScreenText(text: "Yes", box: yes)]) == nil)
+    }
+
     @Test func firstBoxNeedsBothSolvesToAgree() {
         // Close together: the middle of the two.
         let close = solution(boxes: [placed("5", 0.40, 0.50)], crossBoxes: [placed("5", 0.42, 0.48)])

@@ -101,8 +101,9 @@ anything. It's off until you turn it on.
    cursor isn't in an answer box, or a box reads back wrong, it stops and
    nothing is submitted.
 6. It finds **Submit Answer** again (by reading the words on screen, on your
-   Mac) and clicks it, then once more to make sure (Submit again, or a Confirm
-   button if one appears), unless the answer was already marked. The mouse
+   Mac) and clicks it. When DeltaMath asks "Verify Solution: Are you sure…?",
+   it clicks **Yes** (otherwise Submit or a Confirm button once more), unless
+   the answer was already marked. The mouse
    pointer jumps there and comes back.
 7. It reads the page for "Correct!" or "Incorrect", and says so if the page
    didn't change at all. It never retries a question DeltaMath marked wrong,
