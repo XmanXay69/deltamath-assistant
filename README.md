@@ -85,36 +85,97 @@ questions: it says what to plot.
 ## Auto mode
 
 Turn on **Auto** in the toolbar (or Settings → AutoWriter, the Watch menu, or
-**⌃⌥⌘A**) and verified answers are typed **and submitted** without you pressing
+**⌃⌥⌘A**) and answers are typed **and submitted** without you pressing
 anything. It's off until you turn it on.
 
-1. It only acts on answers marked **Verified**: both solves agree, every check
-   passed, nothing ambiguous. Anything else (Medium or Low confidence, multiple
-   choice, graphs) is left to you, and the app says why.
+1. It acts on every answer, whatever the confidence (High, Medium or Low).
+   Graphs are left to you; the app says why. **Multiple choice:** it clicks the
+   right choice(s), then submits.
 2. It waits until the DeltaMath window is in front and you've stopped typing and
    clicking for a moment, so it never types into something else.
 3. It takes a fresh screenshot: if the question on screen changed, or there isn't
    exactly one **Submit Answer** button showing, it stops before typing anything.
-4. It clicks into the first answer box. Both solves say where the box is, and it
-   only clicks if they agree and the page hasn't scrolled since.
-5. It types every box and reads each one back, the same as Enter Answer. If the
+4. It clicks into the first answer box, where the solves saw it (only if the
+   page hasn't scrolled since), and clears every box before typing.
+5. **Dropdowns** (like Growth / Decay): it clicks the dropdown open, reads the
+   menu's real choices off the screen, clicks the one with the answer, and checks
+   the dropdown shows it. If the answer isn't one of the choices, it closes the
+   menu and stops, listing the choices it saw. Then it types every box and reads
+   each one back, the same as Enter Answer. If the
    cursor isn't in an answer box, or a box reads back wrong, it stops and
    nothing is submitted.
-6. It finds **Submit Answer** again (by reading the words on screen, on your
-   Mac) and clicks it. When DeltaMath asks "Verify Solution: Are you sure…?",
-   it clicks **Yes** (otherwise Submit or a Confirm button once more), unless
-   the answer was already marked. The mouse
-   pointer jumps there and comes back.
-7. It reads the page for "Correct!" or "Incorrect", and says so if the page
-   didn't change at all. It never retries a question DeltaMath marked wrong,
-   and it doesn't press Next Problem.
+6. It clicks the buttons in DeltaMath's usual order, reading the screen every
+   0.6 s for whatever comes next (on your Mac): **Submit Answer**, then **Yes**
+   on "Verify Solution: Are you sure…?", then, once it's marked Correct (or a
+   moment after Yes when nothing says it's wrong), **Next Problem**. A page that
+   only offers **Next Section** (a finished section) gets that click right away.
+   The mouse pointer jumps to each button and comes back.
+7. Marked wrong: if the page still lets you answer (Submit Answer is still
+   there), it solves the question again, telling Claude what was marked wrong,
+   and puts in the new answer. It tries at most 2 more times, and stops if Claude
+   comes back with the same answers. With no second try, it clicks Next Problem.
+   On Positive Physics, an accuracy under 100% after Check Answers gets the
+   same treatment: Claude fixes the boxes marked wrong, then it checks again.
 
 A new question, pausing, or turning Auto mode off stops it at once; **Esc**
 stops the typing.
 
+## Positive Physics tab
+
+The toolbar switches between **DeltaMath** and **Positive Physics**. Each tab
+keeps its own window, question and history.
+
+A Positive Physics page is a whole worksheet: tables of boxes, dropdowns and a
+simulation. The app answers all of it in one solve, then (with Enter Answer, or
+by itself in Auto mode):
+
+1. Clicks into the first box and moves through every box and dropdown with Tab.
+2. Types each number and reads it back.
+3. Opens each dropdown from the keyboard and reads its real choices off the
+   screen (they're hidden until it's opened). It types the start of the right
+   choice, then presses Return. If Claude's answer isn't one of the choices, a
+   quick text-only call picks from the real ones.
+4. In Auto mode, clicks **Check Answers** once and shows the accuracy.
+
+The two solves agree on numbers within 1% (rounding). A dropdown they word
+differently only makes it Medium, because the real choices are read before
+picking. The simulation's own controls are left alone.
+
+## Physical tab
+
+For a paper worksheet. Drop in photos of the sheet (one per side, so front and back is two; up to 8; or choose
+them, or paste a screenshot), add a note if you want ("only the odd ones"), and press
+Solve Sheet. One Claude call reads the whole sheet. For every question you get:
+
+- **the answer** (fractions and roots drawn like on paper; copy one, or Copy Answers for all)
+- **the work**: each step with its math and why
+- **write on paper**: the lines to write, the way a teacher wants work shown, starting from
+  what's given and ending with a boxed answer, plus a tip
+
+Questions Claude wasn't sure about are marked "Not sure", with what was unclear.
+
+**Double-check.** Double-Check All (top of the answers) has Claude solve every question
+again its own way (plugging answers back in, working backwards) and compare. Each question
+is then marked **Checked ✓** with how it was checked, or **Fixed** with what was wrong, and
+the answer, work and paper lines are replaced with the fixed ones. Each question also has
+its own Double-check button.
+
+**Quick questions.** The box under the answers takes questions like "how is √72 = 6√2?"
+and gives a short answer. Ask About This on a question aims the box at that question.
+Photos are turned upright and, when big, also sent as close-ups of the top and bottom
+halves so small print stays readable. Watching DeltaMath or Positive Physics pauses while
+you're on this tab. Tested with `TestPage/worksheet.html` (7 mixed questions: logs,
+factoring, a system, a falling ball, multiple choice, a radical, compound interest): all
+7 right in 30 s (`--solve-sheet`).
+
 ## Install
 
-You need Xcode, XcodeGen (`brew install xcodegen`) and **AutoWriter's folder next
+Runs on **macOS 13 (Ventura) or newer**, Intel or Apple Silicon. It needs Claude
+Code logged in with a plan that includes it (Pro or higher; the free plan doesn't).
+On macOS 13 the app reads text and takes screenshots the older way, and the
+"Solving…" icon doesn't pulse; everything else is the same.
+
+To build it you need Xcode, XcodeGen (`brew install xcodegen`) and **AutoWriter's folder next
 to this one** (`~/Desktop/Coding/AutoWriter`), plus Claude Code logged in
 (`claude auth login`), the same as Window Watcher.
 
@@ -192,6 +253,17 @@ box back. Hands off while it runs. `--selftest=auto` does the same in Auto mode:
 the app clicks into the box and on Check Answer itself, and the report says whether
 "Correct!" came up (no `?autocheck` needed).
 
+`--selftest=physics` does the same on `TestPage/physics.html`, a worksheet laid
+out like Positive Physics (tables, hidden-choice dropdowns, a lettered A–F
+dropdown, Check Answers). Tested in Chrome: all 25 answers in, 100% accuracy.
+Retries: `physics.html?trap` hides a thicker syrup, so one answer is wrong at
+first (96%); Auto mode solved it again, changed just that box and got 100%.
+Practice question 17 marks 3/2 wrong and asks for a decimal; Auto mode retried
+with 1.5 and it was accepted.
+Practice question 18 is a "Solve for all values" log equation where, like DeltaMath, a
+comma adds the next solution box: Auto mode typed -1, comma, 7/4 (each box checked)
+and it was accepted.
+
 Developer options for testing without permissions (`--solve-image`,
 `--render-page`, `--key-plans`, `--snapshot`) are listed at the top of
 `App/DeltaMathAssistantApp.swift`.
@@ -220,8 +292,16 @@ real DeltaMath yet):
   Claude placed the boxes within a few pixels of where they really are, and
   both solves agreed.
 
-Not tested yet: a real DeltaMath assignment, and "Incorrect" in a live run
-(its detection is covered by the unit tests).
+- **A dropdown question, live in full-screen Chrome** (Growth / Decay, then a
+  percent, like DeltaMath's): it picked Decay from the real menu, typed 8.7,
+  clicked Check Answer, zoomed in to read the small Yes button and clicked it,
+  saw "Correct!" and clicked Next Problem, 6 seconds after it started.
+- **Submit, Yes, Next Problem, live:** with a DeltaMath-style "Verify Solution"
+  box on the practice page, Auto mode clicked Submit Answer, then Yes, saw
+  "Correct!" and clicked Next Problem, about 5 seconds after typing.
+
+Not tested yet: "Incorrect" in a live run (its detection is covered by the
+unit tests).
 
 ## How it's built
 
@@ -232,7 +312,9 @@ Not tested yet: a real DeltaMath assignment, and "Incorrect" in a live run
 | `App/Entry/` | The keys for DeltaMath's boxes (`MathKeys`), typing and reading back (`AnswerTyper`, using AutoWriter's Keyboard, Windows, Clipboard and HotKeys) |
 | `App/Model/` | The watching loop (`Assistant`), solving (`SolveEngine`), settings, self-test |
 | `App/UI/` | The window, in Window Watcher's and AutoWriter's style |
-| `../AutoWriter/App/…` | Keystrokes, Keyboard, Windows, Targets, Typist, HotKeys, Permissions: used as they are |
+| `App/Store/` | History: `History.json` and `Thumbnails/` in ~/Library/Application Support/DeltaMath Assistant. The first launch of 0.2.5 copies in the history 0.2.4 kept with SwiftData (`History.store`, left as it was) |
+| `App/Compat/` | What macOS 13 does differently, plus copies of AutoWriter's Windows.swift and TargetCheck changed to run on 13 |
+| `../AutoWriter/App/…` | Keystrokes, Keyboard, Targets, HotKeys, Permissions: used as they are |
 
 ## Limits
 

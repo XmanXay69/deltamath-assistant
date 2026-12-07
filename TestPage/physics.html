@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Physics Practice</title>
+<!--
+  A practice worksheet for the app's Positive Physics tab, laid out like one:
+  tables of boxes and dropdowns, questions answered from dropdowns whose
+  choices are hidden until opened, a lettered list picked from a dropdown, a
+  simulation panel with its own menus (to be left alone), and Check Answers,
+  which marks each box and shows the accuracy.
+  Run: python3 -m http.server 8765 in this folder, open http://127.0.0.1:8765/physics.html
+-->
+<style>
+  body { font-family: -apple-system, Helvetica, sans-serif; margin: 0; color: #222; background: #fff; font-size: 13px; }
+  header { background: #2f6fbf; color: #fff; padding: 12px 20px; display: flex; justify-content: space-between; }
+  header .stats { font-size: 11px; text-align: right; }
+  main { display: flex; gap: 20px; padding: 16px 20px; }
+  .sheet { flex: 1; }
+  .sim { width: 420px; border: 1px solid #ccc; padding: 16px; height: 300px; }
+  table { border-collapse: collapse; margin: 8px 0 18px; }
+  th, td { border: 1px solid #bbb; padding: 4px 10px; text-align: center; }
+  th { font-weight: normal; }
+  td.v { color: #2f6fbf; }
+  input, select { background: #ffff88; border: 1px solid #999; }
+  input { width: 52px; }
+  .right { background: #9be29b !important; }
+  .wrong { background: #f29b9b !important; }
+  .q { margin: 6px 0 2px; }
+  .letters { color: #2f6fbf; margin: 4px 14px; line-height: 1.5; }
+  footer { background: #ddd; padding: 10px; text-align: center; margin-top: 20px; }
+  footer button { background: #2f6fbf; color: #fff; border: 0; padding: 8px 28px; font-size: 13px; }
+</style>
+</head>
+<body>
+<header><b>Physics Practice</b><div class="stats" id="stats">Completion: 0%<br>Accuracy: 0%</div></header>
+<main>
+<div class="sheet">
+  <p>Use the simulation to collect data for each block, and then calculate the density using density = mass / volume.</p>
+  <table id="t1">
+    <tr><th>Block</th><th>Material</th><th>Volume<br>(cm³)</th><th>Mass<br>(g)</th><th>Density<br>(g/cm³)</th><th>Result in<br>Water</th><th>Result in<br>Maple Syrup</th></tr>
+  </table>
+  <div class="q">Look at the size of the blocks. What do you notice about the size of blocks with a greater volume?</div>
+  <select data-answer="They are larger."><option></option><option>They are smaller.</option><option>They are larger.</option><option>They are the same size.</option></select>
+  <div class="q">Look at the internal structure of the blocks. What do you notice about the internal structure of blocks with a higher density?</div>
+  <select data-answer="Crowded closer together."><option></option><option>Spread out with gaps.</option><option>Crowded closer together.</option><option>Made of bigger pieces.</option></select>
+  <div class="q">Look at the data table. What do you notice about the characteristics of blocks that are made of the same material?</div>
+  <select data-answer="They have the same density."><option></option><option>They have the same mass.</option><option>They have the same volume.</option><option>They have the same density.</option></select>
+  <p class="q">Look at the data table. What do you notice about blocks that sink in a given liquid?</p>
+  <div class="letters">
+    A. The block's volume is greater than the liquid's density.<br>
+    B. The block's mass is less than the liquid's density.<br>
+    C. The block's mass is greater than the liquid's density.<br>
+    D. The block's density is less than the liquid's density.<br>
+    E. The block's density is greater than the liquid's density.<br>
+    F. The block's volume is less than the liquid's density.
+  </div>
+  <select data-answer="E" style="margin-left:20px"><option></option><option>A</option><option>B</option><option>C</option><option>D</option><option>E</option><option>F</option></select>
+  <p>Now test what you've learned with two mystery objects. Calculate the density, then predict whether it will sink or float in water and in maple syrup.</p>
+  <table id="t2">
+    <tr><th>Block</th><th>Material</th><th>Volume<br>(cm³)</th><th>Mass<br>(g)</th><th>Density<br>(g/cm³)</th><th>Result in<br>Water</th><th>Result in<br>Maple Syrup</th></tr>
+  </table>
+</div>
+<div class="sim">
+  <button>▶</button> <button>↻</button>
+  <select><option>Block A</option><option>Block B</option><option>Block C</option></select>
+  <p>Volume: 26.4 cm³<br>Mass: 31.2 g<br>Material: Acrylic</p>
+  <select><option>Water</option><option>Maple Syrup</option></select>
+  <p>Water density: 1.00 g/cm³<span id="syrup"><br>Maple syrup density: 1.33 g/cm³</span></p>
+</div>
+</main>
+<footer><button id="check">Check Answers</button></footer>
+<script>
+  // ?trap: a thicker syrup (1.45) that isn't shown, so a first guess at G in syrup is wrong
+  // and only the red mark after Check Answers says so (tests Auto mode's retry).
+  const trap = location.search.includes("trap");
+  const water = 1.0, syrup = trap ? 1.45 : 1.33;
+  if (trap) document.getElementById("syrup").remove();
+  const blocks = [["A","Acrylic",26.4,31.2],["B","Silver",20.0,209.8],["C","Wood",40.0,31.2],["D","Wood",20.0,15.6],["E","Acrylic",40.0,47.2]];
+  const mystery = [["F","Amber",30.0,34.5],["G","Coal",25.0,trap ? 35.0 : 35.8]];
+  function rows(id, list) {
+    const table = document.getElementById(id);
+    for (const [b, m, v, g] of list) {
+      const d = g / v, tr = document.createElement("tr");
+      const pick = liquid => `<select data-answer="${d > liquid ? "Sinks" : "Floats"}"><option></option><option>Floats</option><option>Sinks</option></select>`;
+      tr.innerHTML = `<td class="v">${b}</td><td class="v">${m}</td><td class="v">${v.toFixed(1)}</td><td class="v">${g.toFixed(1)}</td>`
+        + `<td><input data-density="${d}"></td><td>${pick(water)}</td><td>${pick(syrup)}</td>`;
+      table.appendChild(tr);
+    }
+  }
+  rows("t1", blocks); rows("t2", mystery);
+  document.getElementById("check").onclick = () => {
+    const fields = [...document.querySelectorAll(".sheet input, .sheet select")];
+    let right = 0, filled = 0;
+    for (const f of fields) {
+      const value = f.value.trim();
+      if (value) filled++;
+      const ok = f.dataset.density
+        ? Math.abs(parseFloat(value) - parseFloat(f.dataset.density)) <= 0.02 * parseFloat(f.dataset.density)
+        : value === f.dataset.answer;
+      if (ok) right++;
+      f.classList.toggle("right", ok);
+      f.classList.toggle("wrong", !ok);
+    }
+    const pct = n => Math.round(100 * n / fields.length);
+    document.getElementById("stats").innerHTML = `Completion: ${pct(filled)}%<br>Accuracy: ${pct(right)}%`;
+  };
+</script>
+</body>
+</html>

@@ -8,8 +8,13 @@ import Carbon.HIToolbox
 import SwiftUI
 
 struct SettingsView: View {
-    @Bindable var assistant: Assistant
-    private var preferences: Preferences { assistant.preferences }
+    @ObservedObject var assistant: Assistant
+    @ObservedObject private var preferences: Preferences
+
+    init(assistant: Assistant) {
+        self.assistant = assistant
+        self.preferences = assistant.preferences
+    }
 
     var body: some View {
         TabView {
@@ -17,7 +22,7 @@ struct SettingsView: View {
             monitoringTab.tabItem { Label("Monitoring", systemImage: "eye") }
             captureTab.tabItem { Label("Window Watcher", systemImage: "camera.viewfinder") }
             typingTab.tabItem { Label("AutoWriter", systemImage: "keyboard") }
-            ShortcutsTab(assistant: assistant).tabItem { Label("Shortcuts", systemImage: "command") }
+            ShortcutsTab(assistant: assistant, preferences: preferences).tabItem { Label("Shortcuts", systemImage: "command") }
             appearanceTab.tabItem { Label("Appearance", systemImage: "paintpalette") }
         }
         .frame(width: 560, height: 470)
@@ -27,7 +32,6 @@ struct SettingsView: View {
     // MARK: - AI
 
     private var aiTab: some View {
-        @Bindable var preferences = preferences
         return Form {
             Section {
                 Picker("Model", selection: $preferences.model) {
@@ -62,7 +66,6 @@ struct SettingsView: View {
     // MARK: - Monitoring
 
     private var monitoringTab: some View {
-        @Bindable var preferences = preferences
         return Form {
             Section {
                 Toggle("Solve new questions automatically", isOn: $preferences.autoAnalyze)
@@ -96,7 +99,6 @@ struct SettingsView: View {
     // MARK: - Window Watcher
 
     private var captureTab: some View {
-        @Bindable var preferences = preferences
         return Form {
             Section {
                 Picker("Largest picture sent to Claude", selection: $preferences.maxLongEdge) {
@@ -130,7 +132,6 @@ struct SettingsView: View {
     // MARK: - AutoWriter
 
     private var typingTab: some View {
-        @Bindable var preferences = preferences
         return Form {
             Section {
                 LabeledContent("Pause between keys") {
@@ -147,12 +148,12 @@ struct SettingsView: View {
                 Text("Typing uses AutoWriter's keyboard and window code. It only types into the DeltaMath window, stops if you switch away or press Esc, and only presses Submit in Auto mode.")
             }
             Section {
-                Toggle("Type and submit verified answers by themselves",
+                Toggle("Type and submit answers by themselves",
                        isOn: Binding(get: { preferences.autoMode }, set: { assistant.setAutoMode($0) }))
             } header: {
                 Text("Auto mode")
             } footer: {
-                Text("Only answers marked Verified. It waits until DeltaMath is in front and you've stopped typing, clicks into the first box, types and reads back every box, then clicks Submit Answer. Multiple choice, graphs and anything not verified are left to you. Esc stops the typing; \(ShortcutText.describe(preferences.autoShortcut)) turns Auto mode off.")
+                Text("Answers everything, whatever the confidence. It waits until DeltaMath is in front and you've stopped typing, clears and types every box, reads them back, then clicks Submit Answer, Yes and Next Problem (or Next Section). Multiple choice: it clicks the right choice. Marked wrong: it solves it again and retries (up to 2 times) when the page allows, otherwise goes on. Graphs are left to you. Esc stops the typing; \(ShortcutText.describe(preferences.autoShortcut)) turns Auto mode off.")
             }
             Section("Permission") {
                 LabeledContent("Accessibility", value: assistant.hasAccessibility ? "On" : "Off")
@@ -168,7 +169,6 @@ struct SettingsView: View {
     // MARK: - Appearance
 
     private var appearanceTab: some View {
-        @Bindable var preferences = preferences
         return Form {
             Section {
                 Picker("Appearance", selection: $preferences.appearance) {
@@ -189,12 +189,12 @@ struct SettingsView: View {
 
 /// Changing the shortcuts that work from any app.
 private struct ShortcutsTab: View {
-    @Bindable var assistant: Assistant
+    @ObservedObject var assistant: Assistant
+    @ObservedObject var preferences: Preferences
     @State private var recording: String?
     @State private var monitor: Any?
 
     var body: some View {
-        @Bindable var preferences = assistant.preferences
         Form {
             Section {
                 row("Enter Answer", id: "enter", value: $preferences.enterShortcut)

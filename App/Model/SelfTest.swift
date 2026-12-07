@@ -24,12 +24,18 @@ import AppKit
 
 enum SelfTest {
 
-    static func run(_ assistant: Assistant, report path: String, auto: Bool = false) async {
-        var report: [String: Any] = ["started": Date().description, "mode": auto ? "auto" : "enter answer"]
-        // Watching the practice page makes it the "last window"; put back the one you use.
-        let lastWindow = UserDefaults.standard.stringArray(forKey: "lastWindow")
+    /// `physics`: the Positive Physics tab, on TestPage/physics.html (always in Auto mode).
+    static func run(_ assistant: Assistant, report path: String, auto: Bool = false, physics: Bool = false) async {
+        let auto = auto || physics
+        var report: [String: Any] = ["started": Date().description, "mode": physics ? "physics" : auto ? "auto" : "enter answer"]
+        // Watching the practice page makes it the "last window"; put back the one you use, and your tab.
+        let site: Site = physics ? .positivePhysics : .deltaMath
+        let savedSite = assistant.preferences.site
+        let lastWindow = UserDefaults.standard.stringArray(forKey: site.lastWindowKey)
+        assistant.preferences.site = site
         defer {
-            if let lastWindow { UserDefaults.standard.set(lastWindow, forKey: "lastWindow") }
+            assistant.preferences.site = savedSite
+            if let lastWindow { UserDefaults.standard.set(lastWindow, forKey: site.lastWindowKey) }
             if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
                 try? data.write(to: URL(fileURLWithPath: path))
             }
@@ -44,20 +50,21 @@ enum SelfTest {
         // 1. Find and watch the practice page.
         await assistant.refreshWindows()
         // The practice window in front if there are several.
-        let practice = assistant.availableWindows.filter { $0.title.contains("DeltaMath Assistant Practice") }
+        let pageTitle = physics ? "Physics Practice" : "DeltaMath Assistant Practice"
+        let practice = assistant.availableWindows.filter { $0.title.contains(pageTitle) }
         let inFront = practice.first { candidate in
             WindowMatch.axWindow(for: candidate).map { Windows.check($0) == .ready } ?? false
         }
         guard let window = inFront ?? practice.first else {
-            report["error"] = "Open TestPage/practice.html in a browser first (no window titled \"DeltaMath Assistant Practice\")."
+            report["error"] = "Open the practice page in a browser first (no window titled \"\(pageTitle)\")."
             return
         }
         report["window"] = window.label
-        if auto {
-            assistant.setAutoMode(true)
-            // On for this run only: keep the saved setting as it was.
-            UserDefaults.standard.set(false, forKey: "autoMode")
-        }
+        // Auto mode on for an Auto run, off otherwise (left on, it would start its own run on the
+        // same question and stop this test's typing). For this run only: the saved setting stays.
+        let savedAutoMode = assistant.preferences.autoMode
+        assistant.setAutoMode(auto)
+        UserDefaults.standard.set(savedAutoMode, forKey: "autoMode")
         assistant.choose(window)
 
         // 2. Wait for the solution (accuracy first, so this can take a minute),
@@ -138,22 +145,26 @@ enum SelfTest {
             let now = assistant.autoStatus ?? "-"
             if statuses.last?.hasSuffix(now) != true { statuses.append("\(Int(Date().timeIntervalSince(started)))s \(now)") }
         }
-        // Until it submits, gives up, or a minute passes.
-        while Date().timeIntervalSince(started) < 60 {
+        // Until it submits, gives up, or 4 minutes pass (a retry after a wrong answer solves again).
+        while Date().timeIntervalSince(started) < 240 {
             note()
             let status = assistant.autoStatus ?? ""
-            if status.hasPrefix("Submitted") || status.hasPrefix("Stopped") || status.hasPrefix("Typed and checked")
-                || status.hasPrefix("Clicked Submit Answer, but") || status.contains("left to you") { break }
+            if (status.hasPrefix("Submitted") && !status.contains("wrong")) || status.hasPrefix("Correct") || status.hasPrefix("Stopped")
+                || (status.hasPrefix("Filled in") && (status.contains("100%") || status.contains("left to you")))
+                || status.hasPrefix("Looked again")
+                || status.hasPrefix("Typed and checked") || status.hasPrefix("Clicked Submit Answer, but")
+                || status.contains("left to you") { break }
             try? await Task.sleep(for: .milliseconds(200))
         }
         report["boxes"] = assistant.typer.entries.map {
             ["box": $0.index + 1, "answer": $0.answer, "shown": $0.shown, "matched": $0.matched.map { $0 ? "yes" : "no" } ?? "not read"] as [String: Any]
         }
         report["typing"] = String(describing: assistant.typer.state)
-        let submitted = (assistant.autoStatus ?? "").hasPrefix("Submitted")
+        let submitted = ["Submitted", "Correct", "Filled in and checked"].contains { (assistant.autoStatus ?? "").hasPrefix($0) }
         report["submitted"] = submitted
         report["submitSeconds"] = Int(Date().timeIntervalSince(started))
-        if submitted {
+        let checked = (assistant.autoStatus ?? "").hasPrefix("Filled in and checked")
+        if submitted && !checked {
             let waiting = Date()
             while assistant.current?.feedback == nil && Date().timeIntervalSince(waiting) < 25 {
                 try? await Task.sleep(for: .milliseconds(500))
@@ -167,7 +178,7 @@ enum SelfTest {
         if let image = assistant.autoTraceImage {
             try? ImageTools.writePNG(image, to: URL(fileURLWithPath: path + ".png"))
         }
-        report["passed"] = submitted && assistant.current?.feedback == .accepted
+        report["passed"] = checked ? (assistant.autoStatus ?? "").contains("100%") : submitted && assistant.current?.feedback == .accepted
         assistant.setAutoMode(false)
     }
 }

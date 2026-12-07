@@ -16,10 +16,13 @@ nonisolated enum Verifier {
 
     /// Checks one solution. `crossCheck` is the second solve (nil if it was
     /// turned off or failed), `reconciled` says a third call settled a disagreement.
+    /// `looseDropdowns` (Positive Physics): the dropdowns' choices were hidden from both
+    /// solves, so a different guess for one only makes it unclear; the app reads the
+    /// real choices before picking.
     static func verify(_ analysis: Analysis, crossCheck: CrossCheck?, crossCheckRan: Bool,
-                       reconciled: Bool = false) -> Verification {
+                       reconciled: Bool = false, looseDropdowns: Bool = false) -> Verification {
         let results = analysis.checks.map(run)
-        let (agreement, detail) = compare(analysis, crossCheck, ran: crossCheckRan)
+        let (agreement, detail) = compare(analysis, crossCheck, ran: crossCheckRan, looseDropdowns: looseDropdowns)
         return Verification(checks: results, agreement: agreement, agreementDetail: detail,
                             crossCheck: crossCheck, reconciled: reconciled,
                             formatNotes: formatNotes(analysis))
@@ -87,7 +90,8 @@ nonisolated enum Verifier {
 
     // MARK: - 2. The second solve
 
-    static func compare(_ analysis: Analysis, _ cross: CrossCheck?, ran: Bool) -> (Verification.Agreement, String) {
+    static func compare(_ analysis: Analysis, _ cross: CrossCheck?, ran: Bool,
+                        looseDropdowns: Bool = false) -> (Verification.Agreement, String) {
         guard ran else { return (.notRun, "Second solve is off") }
         guard let cross else { return (.notRun, "The second solve didn't finish") }
         guard cross.readable else { return (.unclear, "The second solve couldn't read the question") }
@@ -115,15 +119,41 @@ nonisolated enum Verifier {
         guard analysis.boxes.count == cross.boxes.count else {
             return (.disagrees, "Second solve found \(cross.boxes.count) answer box(es), not \(analysis.boxes.count)")
         }
+        var dropdownDifference: String?
         for (index, (mine, theirs)) in zip(analysis.boxes, cross.boxes).enumerated() where !answersMatch(mine, theirs) {
             let name = analysis.boxes.count > 1 ? "box \(index + 1)" : "the answer"
+            // Positive Physics: measured numbers, so the same number to within rounding (1%) agrees.
+            if looseDropdowns, let x = number(mine), let y = number(theirs),
+               abs(x - y) <= 0.01 * max(abs(x), abs(y)) { continue }
+            if looseDropdowns && (mine.isDropdown || theirs.isDropdown) {
+                dropdownDifference = dropdownDifference
+                    ?? "Second solve expected \(theirs.answerLatex) for \(name) (the real choices are read before picking)"
+                continue
+            }
             return (.disagrees, "Second solve got \(theirs.answerPlain.isEmpty ? theirs.answerLatex : theirs.answerPlain) for \(name)")
         }
+        if let dropdownDifference { return (.unclear, dropdownDifference) }
         return (.agrees, analysis.boxes.count > 1 ? "Second solve got the same \(analysis.boxes.count) answers" : "Second solve got the same answer")
+    }
+
+    /// A box's answer as a number (it may be a calculation like 31.2/26.4), or nil.
+    static func number(_ box: Analysis.AnswerBox) -> Double? {
+        guard let text = calculatorForm(box), let expr = try? Calculator.parse(text),
+              let value = try? Calculator.evaluate(expr), value.isFinite else { return nil }
+        return value
     }
 
     /// Whether two answers for the same box mean the same thing.
     static func answersMatch(_ a: Analysis.AnswerBox, _ b: Analysis.AnswerBox) -> Bool {
+        if a.isDropdown || b.isDropdown {
+            // Words in a menu: the same words, or one inside the other ("Sinks" and "It sinks").
+            func words(_ text: String) -> String {
+                text.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ")
+            }
+            let x = words(a.answerLatex), y = words(b.answerLatex)
+            if x == y { return true }
+            if !x.isEmpty, !y.isEmpty, x.count > 1, y.count > 1, x.contains(y) || y.contains(x) { return true }
+        }
         if let x = calculatorForm(a), let y = calculatorForm(b), let same = sameMeaning(x, y) {
             return same
         }

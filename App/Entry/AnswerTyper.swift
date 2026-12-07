@@ -24,7 +24,7 @@
 
 import AppKit
 import Carbon.HIToolbox
-import Observation
+import Combine
 
 nonisolated struct EntrySettings: Equatable, Sendable {
     /// Pause between key presses (seconds). DeltaMath's boxes rebuild the
@@ -50,8 +50,7 @@ nonisolated struct BoxEntry: Equatable, Sendable {
 }
 
 @MainActor
-@Observable
-final class AnswerTyper {
+final class AnswerTyper: ObservableObject {
 
     enum State: Equatable {
         case idle
@@ -63,14 +62,22 @@ final class AnswerTyper {
         var isWorking: Bool { if case .working = self { return true } else { return false } }
     }
 
-    private(set) var state: State = .idle
-    private(set) var entries: [BoxEntry] = []
+    @Published private(set) var state: State = .idle
+    @Published private(set) var entries: [BoxEntry] = []
     /// The box to continue with next time (after you clicked it yourself).
-    private(set) var nextBox = 0
+    @Published private(set) var nextBox = 0
 
-    @ObservationIgnored private let keyboard = Keyboard()
-    @ObservationIgnored private var task: Task<Void, Never>?
-    @ObservationIgnored private var stopRequested = false
+    /// How a dropdown went when the typer picks it itself (Positive Physics).
+    enum DropdownPick { case picked(String), failed(String) }
+    /// Set for Positive Physics: Tab onto each dropdown and let this open it and pick
+    /// the answer (it gets the box's index). Nil: dropdowns were set by clicking first.
+    var pickDropdown: ((Int, Analysis.AnswerBox) async -> DropdownPick)?
+    /// Boxes already right (a retry after a wrong answer): passed over with Tab, not retyped.
+    var leaveAsIs: Set<Int> = []
+
+    private let keyboard = Keyboard()
+    private var task: Task<Void, Never>?
+    private var stopRequested = false
 
     /// Starts over for a new question.
     func reset() {
@@ -80,6 +87,16 @@ final class AnswerTyper {
         nextBox = 0
     }
 
+    /// Presses Esc in the page (to close an open menu) without it stopping the typing:
+    /// while typing, Esc is this app's stop key and never reaches the page.
+    func pressEscapeInPage() async {
+        let typing = task != nil
+        if typing { HotKeys.shared.unregister(HotKeys.escape) }
+        keyboard.pressKey(CGKeyCode(kVK_Escape))
+        try? await Task.sleep(for: .milliseconds(150))
+        if typing { HotKeys.shared.register(HotKeys.escape) { [weak self] in self?.stop() } }
+    }
+
     func stop() {
         guard task != nil else { return }
         stopRequested = true
@@ -87,9 +104,15 @@ final class AnswerTyper {
     }
 
     /// Types `boxes` into the DeltaMath window, starting at `nextBox`.
+    /// `startAt`: the box the cursor is in (Auto mode clicks into the first box you type into).
+    /// Dropdowns are set by clicking (the Assistant does that first); typing passes over them with Tab.
     func enter(_ boxes: [Analysis.AnswerBox], into target: WindowInfo, settings: EntrySettings,
-               bringToFront: Bool, onDone: @escaping (AnswerTyper) -> Void = { _ in }) {
+               bringToFront: Bool, startAt: Int? = nil, onDone: @escaping (AnswerTyper) -> Void = { _ in }) {
         guard task == nil, !boxes.isEmpty else { onDone(self); return }
+        if let startAt {
+            nextBox = startAt
+            entries = []
+        }
         if nextBox >= boxes.count {
             nextBox = 0
             entries = []
@@ -121,6 +144,49 @@ final class AnswerTyper {
         let first = nextBox
         for index in first..<boxes.count {
             let name = boxes.count > 1 ? "box \(index + 1) of \(boxes.count)" : "the answer"
+
+            // Already right from the last try: just move past it.
+            if leaveAsIs.contains(index) {
+                if index > first {
+                    guard settings.autoAdvance, await safeToType(target) else { nextBox = index; return }
+                    keyboard.pressKey(CGKeyCode(kVK_Tab))
+                    guard await nap(0.15) else { return }
+                }
+                entries.removeAll { $0.index == index }
+                entries.append(BoxEntry(index: index, answer: boxes[index].answerLatex, shown: boxes[index].answerLatex,
+                                        style: .plainText, matched: true))
+                continue
+            }
+
+            // A dropdown: already set by clicking. Tab onto it, so the next Tab reaches the next box.
+            if boxes[index].isDropdown {
+                if index > first {
+                    guard settings.autoAdvance, await safeToType(target) else { nextBox = index; return }
+                    keyboard.pressKey(CGKeyCode(kVK_Tab))
+                    guard await nap(0.2) else { return }
+                }
+                if let pickDropdown {
+                    // Positive Physics: open it from the keyboard and pick the answer now.
+                    state = .working("Picking \(name)…")
+                    guard await safeToType(target) else { nextBox = index; return }
+                    switch await pickDropdown(index, boxes[index]) {
+                    case .picked(let shown):
+                        entries.removeAll { $0.index == index }
+                        entries.append(BoxEntry(index: index, answer: boxes[index].answerLatex, shown: shown,
+                                                style: .plainText, matched: true))
+                    case .failed(let message):
+                        nextBox = index
+                        state = .failed(message)
+                        return
+                    }
+                    guard await nap(0.15) else { return }
+                    continue
+                }
+                entries.removeAll { $0.index == index }
+                entries.append(BoxEntry(index: index, answer: boxes[index].answerLatex, shown: boxes[index].answerLatex,
+                                        style: .plainText, matched: true))
+                continue
+            }
 
             // Moving on to the next box (not for the first box of this run: you clicked that one).
             if index > first {
@@ -165,38 +231,19 @@ final class AnswerTyper {
             }
 
             // 3 and 4. Type it, read it back, and try the other way if it came out wrong.
+            // Several solutions ("-1, \frac{7}{4}") go one per box: see typeList.
             let box = boxes[index]
-            var styles: [EntryStyle]
-            if case .textBox = FocusInspector.place(pid: target.pid) {
-                styles = [.plainText, .mathBasic]
-            } else {
-                styles = [.mathCommands, .mathBasic]
-            }
-            if !settings.readBack { styles = [styles[0]] }
-
-            var entry: BoxEntry?
-            for (attempt, style) in styles.enumerated() {
-                state = .working("Typing \(name)\(attempt > 0 ? " again, the simpler way" : "")…")
-                if attempt > 0 {
-                    guard await clearBox(target) else { return }
-                }
-                guard await type(MathKeys.keys(forLatex: box.answerLatex, style: style), target: target,
-                                 delay: settings.keyDelay) else { return }
-                guard settings.readBack else {
-                    entry = BoxEntry(index: index, answer: box.answerLatex, shown: "", style: style, matched: nil)
-                    break
-                }
-                state = .working("Checking \(name)…")
-                guard let shown = await copyBox(target) else { return }
-                let matched = !shown.isEmpty && !looksLikePage(shown) && Verifier.latexMatches(shown, box.answerLatex)
-                entry = BoxEntry(index: index, answer: box.answerLatex, shown: shown, style: style, matched: matched)
-                if matched { break }
-            }
-            guard let entry else { return }
+            let pieces = MathKeys.listPieces(box.answerLatex)
+            let typed = pieces.count > 1
+                ? await typeList(pieces, whole: box.answerLatex, index: index, name: name, target: target,
+                                 settings: settings, isLast: index == boxes.count - 1)
+                : await typeChecked(box.answerLatex, index: index, name: name, target: target, settings: settings)
+            guard let entry = typed else { return }
             entries.removeAll { $0.index == index }
             entries.append(entry)
             if entry.matched == false {
                 nextBox = index
+                if case .failed = state { return }   // typeList said what went wrong
                 let shown = entry.shown.isEmpty ? "nothing" : "“\(entry.shown)”"
                 state = .failed("\(name.capitalizedFirst) shows \(shown) instead of the answer. Fix it by hand, or click it and press Enter Answer to try again.")
                 return
@@ -206,6 +253,112 @@ final class AnswerTyper {
         let checked = settings.readBack ? " and checked" : ""
         let next = settings.submitsAfter ? "Submitting…" : (boxes.count > 1 ? "Look them over, then submit." : "Look it over, then submit.")
         state = .finished(boxes.count > 1 ? "All \(boxes.count) answers typed\(checked). \(next)" : "Answer typed\(checked). \(next)")
+    }
+
+    /// Types one answer into the box the cursor is in, reads it back, and once tries
+    /// the simpler way if it came out wrong. Nil when the run was stopped.
+    private func typeChecked(_ latex: String, index: Int, name: String, target: WindowInfo,
+                             settings: EntrySettings) async -> BoxEntry? {
+        var styles: [EntryStyle]
+        if case .textBox = FocusInspector.place(pid: target.pid) {
+            styles = [.plainText, .mathBasic]
+        } else {
+            styles = [.mathCommands, .mathBasic]
+        }
+        if !settings.readBack { styles = [styles[0]] }
+
+        var entry: BoxEntry?
+        for (attempt, style) in styles.enumerated() {
+            state = .working("Typing \(name)\(attempt > 0 ? " again, the simpler way" : "")…")
+            if attempt > 0 {
+                guard await clearBox(target) else { return nil }
+            }
+            guard await type(MathKeys.keys(forLatex: latex, style: style), target: target,
+                             delay: settings.keyDelay) else { return nil }
+            guard settings.readBack else {
+                return BoxEntry(index: index, answer: latex, shown: "", style: style, matched: nil)
+            }
+            state = .working("Checking \(name)…")
+            guard let shown = await copyBox(target) else { return nil }
+            let matched = !shown.isEmpty && !looksLikePage(shown) && Verifier.latexMatches(shown, latex)
+            entry = BoxEntry(index: index, answer: latex, shown: shown, style: style, matched: matched)
+            if matched { break }
+        }
+        return entry
+    }
+
+    /// Several solutions for one box ("Solve for all values of x": -1, \frac{7}{4}).
+    /// On DeltaMath, a comma in that box adds a new box (like Additional Solution) and moves
+    /// the cursor into it, so each solution is typed and checked in a box of its own.
+    /// In a box that keeps the comma, the rest is typed there and the whole box is checked.
+    private func typeList(_ pieces: [String], whole: String, index: Int, name: String, target: WindowInfo,
+                          settings: EntrySettings, isLast: Bool) async -> BoxEntry? {
+        var shown: [String] = []
+        var style = EntryStyle.mathCommands
+        for (k, piece) in pieces.enumerated() {
+            let part = "solution \(k + 1) of \(pieces.count)"
+            if k > 0 {
+                guard await type([.text(",")], target: target, delay: settings.keyDelay), await nap(0.35) else { return nil }
+                guard let now = await copyBox(target) else { return nil }
+                if looksLikePage(now) {
+                    state = .failed("After \(shown.joined(separator: ", ")), the comma didn't go to a new answer box. Click Additional Solution and type \(pieces[k...].joined(separator: ", ")) yourself.")
+                    return BoxEntry(index: index, answer: whole, shown: shown.joined(separator: ", "), style: style, matched: false)
+                }
+                if now.hasSuffix(",") {
+                    // An ordinary box: the comma stayed in it. The rest goes here too.
+                    let rest = pieces[k...].joined(separator: ",")
+                    guard await type(MathKeys.keys(forLatex: rest, style: style), target: target,
+                                     delay: settings.keyDelay) else { return nil }
+                    guard settings.readBack else {
+                        return BoxEntry(index: index, answer: whole, shown: "", style: style, matched: nil)
+                    }
+                    guard let all = await copyBox(target) else { return nil }
+                    if Verifier.latexMatches(all, whole) {
+                        return BoxEntry(index: index, answer: whole, shown: all, style: style, matched: true)
+                    }
+                    guard await clearBox(target) else { return nil }
+                    return await typeChecked(whole, index: index, name: name, target: target, settings: settings)
+                }
+                if let last = shown.last, !now.isEmpty, Verifier.latexMatches(now, last) {
+                    // Still the same box: the comma did nothing (don't clear the solution just typed).
+                    state = .failed("The comma didn't make a new box after \(shown.joined(separator: ", ")). Click Additional Solution and type \(pieces[k...].joined(separator: ", ")) yourself.")
+                    return BoxEntry(index: index, answer: whole, shown: shown.joined(separator: ", "), style: style, matched: false)
+                }
+                if !now.isEmpty {
+                    guard await clearBox(target) else { return nil }   // a box left from an earlier try
+                }
+            }
+            guard let one = await typeChecked(piece, index: index, name: "\(name), \(part)", target: target,
+                                              settings: settings) else { return nil }
+            style = one.style
+            if one.matched == false {
+                let seen = one.shown.isEmpty ? "nothing" : "“\(one.shown)”"
+                state = .failed("\(name.capitalizedFirst), \(part), shows \(seen) instead of \(piece). Fix it by hand, or click it and press Enter Answer to try again.")
+                return BoxEntry(index: index, answer: whole, shown: one.shown, style: one.style, matched: false)
+            }
+            shown.append(one.shown.isEmpty ? piece : one.shown)
+        }
+        if isLast { guard await clearLeftoverBoxes(target) else { return nil } }
+        return BoxEntry(index: index, answer: whole, shown: shown.joined(separator: ", "), style: style,
+                        matched: settings.readBack ? true : nil)
+    }
+
+    /// Solution boxes after the last one typed still holding an earlier try's answers: cleared,
+    /// so they aren't submitted. Tab goes on until it leaves the boxes (Submit Answer is next).
+    private func clearLeftoverBoxes(_ target: WindowInfo) async -> Bool {
+        for _ in 0..<4 {
+            guard await safeToType(target) else { return false }
+            keyboard.pressKey(CGKeyCode(kVK_Tab))
+            guard await nap(0.2) else { return false }
+            switch FocusInspector.place(pid: target.pid) {
+            case .mathBox, .textBox, .unknown: break
+            default: return true   // past the boxes (a button, the page)
+            }
+            guard let now = await copyBox(target) else { return false }
+            if looksLikePage(now) { return true }
+            if !now.isEmpty { guard await clearBox(target) else { return false } }
+        }
+        return true
     }
 
     /// Presses the keys of a plan, checking before every key that it's still safe.

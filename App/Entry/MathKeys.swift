@@ -48,6 +48,27 @@ nonisolated enum EntryStyle: String, Codable, Sendable, CaseIterable {
 
 nonisolated enum MathKeys {
 
+    /// The answers of a list like "-1, \frac{7}{4}", split at its top-level commas only:
+    /// "(2, 3)" and "(-\infty, 4]" stay whole. One piece for anything that isn't a list.
+    static func listPieces(_ latex: String) -> [String] {
+        var pieces: [String] = [], current = "", depth = 0
+        for character in latex {
+            switch character {
+            case "(", "[", "{": depth += 1
+            case ")", "]", "}": depth = max(0, depth - 1)
+            default: break
+            }
+            if character == ",", depth == 0 {
+                pieces.append(current); current = ""
+            } else {
+                current.append(character)
+            }
+        }
+        pieces.append(current)
+        let trimmed = pieces.map { $0.trimmingCharacters(in: .whitespaces) }
+        return trimmed.contains(where: \.isEmpty) ? [latex] : trimmed
+    }
+
     static func keys(forLatex latex: String, style: EntryStyle) -> [EntryKey] {
         let list = Latex.parse(latex)
         if style == .plainText {

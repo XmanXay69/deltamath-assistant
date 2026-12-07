@@ -8,8 +8,14 @@
 //        solves the question in a picture and writes the checked solution
 //    --render-page=http://…/page.html [--fragment=q3] --out=/path.png [--size=1280x860] [--wait=3]
 //        draws a web page to a picture (for test questions), no permission needed
+//    --read-text=/picture.png --report=/path.json
+//        the text in a picture, read the macOS 15 way and the older way (macOS 13/14)
+//    --solve-sheet=/page1.jpg,/page2.jpg [--note="…"] --report=/path.json
+//        [--previous=report.json] [--check] [--check-question=6] [--ask="how is…" --about=6]
+//        solves photos of a paper worksheet like the Physical tab does
 //    --snapshot=/path.png [--demo=solution|choice|analyzing|empty] [--appearance=light]
 //        a picture of the app's window with sample data
+//        (--demo=physical --sheet=/page1.jpg --sheet-result=/report.json: the Physical tab)
 //    --key-plans=/answers.txt --out=/path.json
 //        the keys it would press for each LaTeX answer (one per line), in every typing style
 //    --selftest=practice --report=/path.json
@@ -22,27 +28,12 @@
 //
 
 import AppKit
-import SwiftData
 import SwiftUI
 
 @main
 struct DeltaMathAssistantApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var assistant = Assistant(preferences: Preferences())
-
-    let container: ModelContainer = {
-        do {
-            // Its own file. (SwiftData's default, ~/Library/Application Support/default.store,
-            // is shared by every app that isn't sandboxed, like BulkBoard.)
-            let folder = URL.applicationSupportDirectory.appendingPathComponent("DeltaMath Assistant", isDirectory: true)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let configuration = ModelConfiguration(url: folder.appendingPathComponent("History.store"))
-            return try ModelContainer(for: HistoryItem.self, configurations: configuration)
-        } catch {
-            // A damaged history file shouldn't stop the app: keep this run's history in memory.
-            return try! ModelContainer(for: HistoryItem.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        }
-    }()
+    @StateObject private var assistant = Assistant(preferences: Preferences())
 
     var body: some Scene {
         Window("DeltaMath Assistant", id: "main") {
@@ -58,7 +49,6 @@ struct DeltaMathAssistantApp: App {
                     assistant.begin()
                 }
         }
-        .modelContainer(container)
         .defaultSize(width: 1240, height: 800)
         .windowToolbarStyle(.unified)
         .windowResizability(.contentMinSize)
@@ -73,6 +63,8 @@ struct DeltaMathAssistantApp: App {
                 Button("Analyze Now") { assistant.analyzeNow() }
                     .keyboardShortcut("r")
                     .disabled(assistant.watched == nil || assistant.isAnalyzing)
+                Button("Reset") { assistant.reset() }
+                    .keyboardShortcut("r", modifiers: [.command, .shift])
                 Divider()
                 Button("Enter Answer") { assistant.enterAnswer() }
                     .keyboardShortcut(.return, modifiers: .command)
@@ -87,11 +79,11 @@ struct DeltaMathAssistantApp: App {
 
         Settings {
             SettingsView(assistant: assistant)
-                .onChange(of: assistant.preferences.enterShortcut) { assistant.registerShortcuts() }
-                .onChange(of: assistant.preferences.analyzeShortcut) { assistant.registerShortcuts() }
-                .onChange(of: assistant.preferences.pauseShortcut) { assistant.registerShortcuts() }
-                .onChange(of: assistant.preferences.showShortcut) { assistant.registerShortcuts() }
-                .onChange(of: assistant.preferences.autoShortcut) { assistant.registerShortcuts() }
+                .onChange(of: assistant.preferences.enterShortcut) { _ in assistant.registerShortcuts() }
+                .onChange(of: assistant.preferences.analyzeShortcut) { _ in assistant.registerShortcuts() }
+                .onChange(of: assistant.preferences.pauseShortcut) { _ in assistant.registerShortcuts() }
+                .onChange(of: assistant.preferences.showShortcut) { _ in assistant.registerShortcuts() }
+                .onChange(of: assistant.preferences.autoShortcut) { _ in assistant.registerShortcuts() }
         }
     }
 }

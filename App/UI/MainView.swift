@@ -7,13 +7,11 @@
 //  The toolbar on top: which window, the status, Pause and Analyze Now.
 //
 
-import SwiftData
 import SwiftUI
 
 struct MainView: View {
-    @Bindable var assistant: Assistant
+    @ObservedObject var assistant: Assistant
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.modelContext) private var modelContext
     @AppStorage("showHistory") private var showHistory = true
     @AppStorage("skippedTypingSetup") private var skippedTypingSetup = false
 
@@ -30,9 +28,8 @@ struct MainView: View {
         .foregroundStyle(Theme.text)
         .environment(\.textScale, assistant.preferences.textSize.scale)
         .onAppear {
-            assistant.modelContext = modelContext
             assistant.showMainWindow = {
-                NSApp.activate()
+                NSApp.bringForward()
                 openWindow(id: "main")
             }
         }
@@ -50,10 +47,34 @@ struct MainView: View {
         return "Confidence is \(assistant.current?.solution?.confidence.label.lowercased() ?? "low"). Check the solution first.\n\n\(reasons)"
     }
 
-    private var content: some View {
+    /// The tabs in the toolbar: one per site, then Physical (photos of a paper sheet).
+    private enum Tab: Hashable { case site(Site), physical }
+
+    private var tab: Binding<Tab> {
+        Binding(get: { assistant.physicalTab ? .physical : .site(assistant.preferences.site) }, set: { tab in
+            switch tab {
+            case .physical:
+                assistant.setPhysicalTab(true)
+            case .site(let site):
+                assistant.setPhysicalTab(false)
+                assistant.switchSite(site)
+            }
+        })
+    }
+
+    @ViewBuilder private var content: some View {
+        if assistant.physicalTab {
+            PhysicalView(solver: assistant.sheet, options: assistant.preferences.claudeOptions)
+                .toolbar { toolbar }
+        } else {
+            watchingContent
+        }
+    }
+
+    private var watchingContent: some View {
         HStack(spacing: 0) {
             if showHistory {
-                HistoryPanel(assistant: assistant)
+                HistoryPanel(assistant: assistant, history: assistant.history)
                     .frame(width: 264)
                     .transition(.move(edge: .leading).combined(with: .opacity))
                 Divider().overlay(Theme.border)
@@ -74,6 +95,7 @@ struct MainView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        if !assistant.physicalTab {
         ToolbarItem(placement: .navigation) {
             Button {
                 showHistory.toggle()
@@ -82,6 +104,27 @@ struct MainView: View {
             }
             .help(showHistory ? "Hide History" : "Show History")
         }
+        }
+        ToolbarItem(placement: .navigation) {
+            Picker("Tab", selection: tab) {
+                ForEach(Site.allCases) { site in
+                    Text(site.name).tag(Tab.site(site))
+                }
+                Text("Physical").tag(Tab.physical)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .help("DeltaMath or Positive Physics: each has its own window, question and history. Physical: photos of a paper worksheet.")
+        }
+        if assistant.physicalTab {
+            ToolbarItem(placement: .primaryAction) {
+                SettingsButton {
+                    Label("Settings", systemImage: "gearshape")
+                }
+                .help("Settings")
+            }
+        } else {
         ToolbarItem(placement: .principal) {
             Button {
                 assistant.showingWindowPicker = true
@@ -89,7 +132,7 @@ struct MainView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "macwindow")
                         .foregroundStyle(Theme.secondary)
-                    Text(assistant.watched?.label ?? "Choose the DeltaMath window…")
+                    Text(assistant.watched?.label ?? "Choose the \(assistant.preferences.site.name) window…")
                         .lineLimit(1)
                         .frame(maxWidth: 320)
                     Image(systemName: "chevron.down")
@@ -111,8 +154,8 @@ struct MainView: View {
             }
             .toggleStyle(.button)
             .help(assistant.preferences.autoMode
-                  ? "Auto mode is on: verified answers are typed and submitted by themselves (\(ShortcutText.describe(assistant.preferences.autoShortcut)))"
-                  : "Auto mode: type and submit verified answers by themselves (\(ShortcutText.describe(assistant.preferences.autoShortcut)))")
+                  ? "Auto mode is on: answers are typed and submitted by themselves, and fixed if marked wrong (\(ShortcutText.describe(assistant.preferences.autoShortcut)))"
+                  : "Auto mode: type and submit every answer by itself, and fix it if marked wrong (\(ShortcutText.describe(assistant.preferences.autoShortcut)))")
             Button {
                 assistant.togglePause()
             } label: {
@@ -122,16 +165,23 @@ struct MainView: View {
             .help(assistant.isPaused ? "Resume watching (\(ShortcutText.describe(assistant.preferences.pauseShortcut)))"
                                      : "Pause watching (\(ShortcutText.describe(assistant.preferences.pauseShortcut)))")
             Button {
+                assistant.reset()
+            } label: {
+                Label("Reset", systemImage: "arrow.counterclockwise")
+            }
+            .help("Stuck? Stop everything and read the page again from the top (⌘⇧R)")
+            Button {
                 assistant.analyzeNow()
             } label: {
                 Label("Analyze Now", systemImage: "sparkle.magnifyingglass")
             }
             .disabled(assistant.watched == nil || assistant.isAnalyzing)
             .help("Solve what's on screen now (\(ShortcutText.describe(assistant.preferences.analyzeShortcut)))")
-            SettingsLink {
+            SettingsButton {
                 Label("Settings", systemImage: "gearshape")
             }
             .help("Settings")
+        }
         }
     }
 }
@@ -139,7 +189,7 @@ struct MainView: View {
 // MARK: - Live Screen
 
 struct LivePanel: View {
-    @Bindable var assistant: Assistant
+    @ObservedObject var assistant: Assistant
 
     var body: some View {
         ScrollView {
@@ -183,7 +233,7 @@ struct LivePanel: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Open your DeltaMath assignment in the browser, then pick its window.")
+                    Text("Open your \(assistant.preferences.site.name) assignment in the browser, then pick its window.")
                         .scaledFont(13)
                         .foregroundStyle(Theme.secondary)
                         .fixedSize(horizontal: false, vertical: true)

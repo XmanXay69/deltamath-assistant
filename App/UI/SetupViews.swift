@@ -7,7 +7,7 @@
 import SwiftUI
 
 struct SetupView: View {
-    @Bindable var assistant: Assistant
+    @ObservedObject var assistant: Assistant
     @Binding var skippedTypingSetup: Bool
 
     var body: some View {
@@ -103,7 +103,7 @@ struct SetupView: View {
 }
 
 struct WindowPickerView: View {
-    @Bindable var assistant: Assistant
+    @ObservedObject var assistant: Assistant
     @Environment(\.dismiss) private var dismiss
     @State private var loading = true
 
@@ -121,7 +121,7 @@ struct WindowPickerView: View {
                 .buttonStyle(.dmQuiet)
                 .help("Refresh the list")
             }
-            Text("Windows on this desktop. DeltaMath windows are at the top. Minimized windows can't be watched.")
+            Text("Windows on this desktop. \(assistant.preferences.site.name) windows are at the top. Minimized windows can't be watched.")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.secondary)
 
@@ -133,12 +133,12 @@ struct WindowPickerView: View {
                             dismiss()
                         } label: {
                             HStack(spacing: 10) {
-                                Image(systemName: window.looksLikeDeltaMath ? "function" : "macwindow")
-                                    .foregroundStyle(window.looksLikeDeltaMath ? Theme.accent : Theme.secondary)
+                                Image(systemName: window.looks(like: assistant.preferences.site) ? "function" : "macwindow")
+                                    .foregroundStyle(window.looks(like: assistant.preferences.site) ? Theme.accent : Theme.secondary)
                                     .frame(width: 18)
                                 Text(window.label).lineLimit(1)
                                 Spacer()
-                                if window.looksLikeDeltaMath { Chip(text: "DeltaMath") }
+                                if window.looks(like: assistant.preferences.site) { Chip(text: assistant.preferences.site.name) }
                                 if window.windowID == assistant.watched?.windowID {
                                     Image(systemName: "checkmark").foregroundStyle(Theme.accent)
                                 }
@@ -151,7 +151,7 @@ struct WindowPickerView: View {
                         .buttonStyle(PickerRowStyle())
                     }
                     if assistant.availableWindows.isEmpty && !loading {
-                        Text(assistant.captureProblem ?? "No windows found. Open DeltaMath in your browser and refresh.")
+                        Text(assistant.captureProblem ?? "No windows found. Open \(assistant.preferences.site.name) in your browser and refresh.")
                             .font(.system(size: 12))
                             .foregroundStyle(Theme.secondary)
                             .padding()

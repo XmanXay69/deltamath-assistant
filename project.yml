@@ -3,20 +3,22 @@
 #
 # DeltaMath Assistant reuses AutoWriter's typing and window code by pointing at
 # AutoWriter's own files (../AutoWriter), not copies. A fix in AutoWriter shows up
-# here on the next build, and AutoWriter itself is never changed.
+# here on the next build, and AutoWriter itself is never changed. Two are copies
+# instead (App/Compat), because AutoWriter needs macOS 15 and this app runs on 13:
+# Windows.swift (bringing a window forward) and TargetCheck (from Typist.swift).
 name: DeltaMathAssistant
 options:
   bundleIdPrefix: com.xmanxay
   deploymentTarget:
-    macOS: "15.0"
+    macOS: "13.0"
   developmentLanguage: en
   createIntermediateGroups: true
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.2.4"
-    CURRENT_PROJECT_VERSION: "6"
-    MACOSX_DEPLOYMENT_TARGET: "15.0"
+    MARKETING_VERSION: "0.2.5"
+    CURRENT_PROJECT_VERSION: "7"
+    MACOSX_DEPLOYMENT_TARGET: "13.0"
     SWIFT_APPROACHABLE_CONCURRENCY: YES
     DEAD_CODE_STRIPPING: YES
     # Xcode signs "ad hoc"; scripts/build.sh then re-signs with your Apple
@@ -28,9 +30,7 @@ settings:
 # AutoWriter's files that DeltaMath Assistant uses, exactly as they are.
 #   Keystrokes: turns characters into keyboard events
 #   Keyboard:   posts keys, presses shortcuts, saves/restores the clipboard
-#   Windows:    finds windows and checks which one is in front (Accessibility)
 #   Targets:    title matching (Windows.swift needs it)
-#   Typist:     defines TargetCheck (Windows.swift needs it)
 #   HotKeys:    shortcuts that work from any app (Carbon, no permission)
 #   Permissions: the Accessibility permission
 targetTemplates:
@@ -39,8 +39,6 @@ targetTemplates:
       - path: ../AutoWriter/App/Core/Keystrokes.swift
         group: AutoWriter
       - path: ../AutoWriter/App/Core/Targets.swift
-        group: AutoWriter
-      - path: ../AutoWriter/App/Core/Typist.swift
         group: AutoWriter
 
 targets:
@@ -51,8 +49,6 @@ targets:
     sources:
       - path: App
       - path: ../AutoWriter/App/Mac/Keyboard.swift
-        group: AutoWriter
-      - path: ../AutoWriter/App/Mac/Windows.swift
         group: AutoWriter
       - path: ../AutoWriter/App/Mac/HotKeys.swift
         group: AutoWriter
@@ -72,6 +68,9 @@ targets:
         ENABLE_HARDENED_RUNTIME: NO
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         COMBINE_HIDPI_IMAGES: YES
+        # SwiftData (macOS 14+) only brings over history saved by 0.2.4 and older; linked
+        # weakly so the app still opens on macOS 13, where it doesn't exist.
+        OTHER_LDFLAGS: "-weak_framework SwiftData"
   DeltaMathAssistantTests:
     type: bundle.unit-test
     platform: macOS

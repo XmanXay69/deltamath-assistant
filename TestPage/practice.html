@@ -47,6 +47,17 @@
     <button id="next">Next Problem</button>
   </div>
   <div id="feedback"></div>
+  <!-- Like DeltaMath's confirmation, shown with "?verify" in the address. -->
+  <div id="verify" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.35); align-items:center; justify-content:center;">
+    <div style="background:#fff; border-radius:10px; padding:22px 26px; width:340px; text-align:center; box-shadow:0 10px 40px rgba(0,0,0,.25);">
+      <div style="font-weight:600; font-size:17px;">Verify Solution</div>
+      <div style="margin:10px 0 18px; color:#444;">Are you sure you want to submit this answer?</div>
+      <div style="display:flex; justify-content:space-between;">
+        <button id="verify-no">No</button>
+        <button id="verify-yes" class="primary">Yes</button>
+      </div>
+    </div>
+  </div>
 </main>
 <script>
 const MQ = MathQuill.getInterface(2);
@@ -85,6 +96,17 @@ const QUESTIONS = [
     boxes: [{ label: "", answers: ["x^{2n+1}", "x^{(2n+1)}"] }] },
   { topic: "Mixed number", prompt: "Add. Write the answer as a mixed number.", math: "1\\frac{1}{2}+\\frac{2}{3}",
     boxes: [{ label: "", answers: ["2\\frac{1}{6}"] }] },
+  // Like DeltaMath's "Find Growth/Decay Percentage": a dropdown (starts on Growth), then a box.
+  { topic: "Growth or decay", prompt: "Given the following exponential function, identify whether the change represents growth or decay, and determine the percentage rate of increase or decrease.",
+    math: "y=72\\left(0.913\\right)^x", dropdown: { options: ["Growth", "Decay"], correct: "Decay" },
+    boxes: [{ label: "", answers: ["8.7"] }] },
+  // A trap for Auto mode's retry: a fraction is marked wrong, and only the message says why.
+  { topic: "Linear equation", prompt: "Solve for x.", math: "4x=6",
+    boxes: [{ label: "x =", answers: ["1.5"] }], hint: "Enter it as a decimal." },
+  // Like DeltaMath's "Solve for all values": one box to start, and a comma (or Additional
+  // Solution) adds the next box and moves the cursor into it.
+  { topic: "Log equations", prompt: "Solve for all values of x.", math: "\\log_3\\left(4x^2-1\\right)-\\log_3\\left(x+2\\right)=1",
+    solutions: ["-1", "\\frac{7}{4}"] }
 ];
 
 let index = 0;
@@ -116,7 +138,13 @@ function show(i) {
   if (q.math) html += `<div class="math"><span id="shown"></span></div>`;
   if (q.math2) html += `<div class="math"><span id="shown2"></span></div>`;
   if (q.graph) html += graphSVG();
-  if (q.boxes) {
+  if (q.dropdown) {
+    html += `<div class="row"><select id="pick" style="font-size:17px">` +
+      q.dropdown.options.map(o => `<option>${o}</option>`).join("") +
+      `</select><span class="box" data-n="0"></span><span id="suffix">% increase</span></div>`;
+  } else if (q.solutions) {
+    html += `<div class="row"><a href="#" id="addsol">⊕ Additional Solution</a> &nbsp; <a href="#" id="remsol">⊖ Remove Solution</a></div><div id="sols"></div>`;
+  } else if (q.boxes) {
     q.boxes.forEach((b, n) => {
       html += `<div class="row"><span>${b.label}</span><span class="box" data-n="${n}"></span></div>`;
     });
@@ -138,9 +166,33 @@ function show(i) {
     autoOperatorNames: "sin cos tan log ln",
     spaceBehavesLikeTab: false,
   }));
+  if (q.solutions) {
+    document.getElementById("addsol").onclick = e => { e.preventDefault(); addSolution(); };
+    document.getElementById("remsol").onclick = e => { e.preventDefault(); if (fields.length > 1) { fields.pop(); document.getElementById("sols").lastChild.remove(); } };
+    addSolution();
+  }
+  if (q.dropdown) {
+    const pick = document.getElementById("pick");
+    pick.onchange = () => document.getElementById("suffix").textContent = pick.value === "Decay" ? "% decrease" : "% increase";
+  }
   history.replaceState(null, "", "#q" + (index + 1));
   // The cursor starts in the first box (DeltaMath Assistant's self-test types there).
   if (fields[0]) fields[0].focus();
+}
+
+function addSolution() {
+  const row = document.createElement("div");
+  row.className = "row";
+  row.innerHTML = `<span>x =</span><span class="box"></span>`;
+  document.getElementById("sols").appendChild(row);
+  const box = row.querySelector(".box");
+  // A comma doesn't go in the box: it adds the next box, like DeltaMath.
+  box.addEventListener("keydown", e => {
+    if (e.key === ",") { e.preventDefault(); e.stopPropagation(); addSolution(); }
+  }, true);
+  const field = MQ.MathField(box, { autoCommands: "pi sqrt", autoOperatorNames: "log ln", spaceBehavesLikeTab: false });
+  fields.push(field);
+  field.focus();
 }
 
 function check() {
@@ -149,10 +201,15 @@ function check() {
   if (q.choices) {
     const picked = document.querySelector('input[name="choice"]:checked');
     ok = picked && +picked.value === q.correct;
+  } else if (q.solutions) {
+    const given = fields.map(f => normalize(f.latex())).filter(t => t);
+    const want = q.solutions.map(normalize);
+    ok = given.length === want.length && want.every(w => given.includes(w));
   } else {
     ok = fields.every((f, n) => q.boxes[n].answers.some(a => normalize(a) === normalize(f.latex())));
+    if (q.dropdown) ok = ok && document.getElementById("pick").value === q.dropdown.correct;
   }
-  feedback.textContent = ok ? "Correct!" : "Incorrect. Try again.";
+  feedback.textContent = ok ? "Correct!" : "Incorrect. Try again." + (q.hint ? " " + q.hint : "");
   feedback.className = ok ? "good" : "bad";
 }
 
@@ -183,7 +240,14 @@ if (location.search.includes("autocheck")) {
     if (Date.now() - filledSince > 2000 && checkedFor !== index) { checkedFor = index; check(); }
   }, 250);
 }
-document.getElementById("check").onclick = check;
+// "?verify": Check Answer asks "Are you sure?" first, like DeltaMath does.
+const verifyBox = document.getElementById("verify");
+document.getElementById("check").onclick = () => {
+  if (location.search.includes("verify")) verifyBox.style.display = "flex"; else check();
+};
+document.getElementById("verify-yes").onclick = () => { verifyBox.style.display = "none"; check(); };
+document.getElementById("verify-no").onclick = () => { verifyBox.style.display = "none"; };
+if (location.search.includes("showverify")) verifyBox.style.display = "flex";   // for pictures of it
 // Changing "#q5" in the address switches question in place (like Next), without reloading.
 window.addEventListener("hashchange", () => {
   const n = parseInt((location.hash.match(/q(\d+)/) || [])[1]);

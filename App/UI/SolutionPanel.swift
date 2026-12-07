@@ -9,11 +9,10 @@
 //    6. what the app checked by itself.
 //
 
-import SwiftData
 import SwiftUI
 
 struct SolutionPanel: View {
-    @Bindable var assistant: Assistant
+    @ObservedObject var assistant: Assistant
 
     var body: some View {
         ScrollView {
@@ -47,7 +46,7 @@ struct SolutionPanel: View {
                 Image(systemName: assistant.isAnalyzing ? "function" : "sparkles")
                     .font(.system(size: 30, weight: .light))
                     .foregroundStyle(Theme.accent)
-                    .symbolEffect(.pulse, isActive: assistant.isAnalyzing)
+                    .pulsing(assistant.isAnalyzing)
                 Text(assistant.isAnalyzing ? "Solving…" : "No solution yet")
                     .font(.system(size: 16, weight: .semibold))
                 Text(placeholderText)
@@ -67,7 +66,7 @@ struct SolutionPanel: View {
                 ? "It solves the question twice, separately, and checks the math itself. Accuracy first, so this can take half a minute."
                 : "Reading the question and checking the math."
         }
-        if assistant.watched == nil { return "Choose the DeltaMath window to start." }
+        if assistant.watched == nil { return "Choose the \(assistant.preferences.site.name) window to start." }
         if case .unreadable(let reason) = assistant.activity { return reason }
         return "Questions are solved as they appear. Press Analyze Now to solve what's on screen."
     }
@@ -258,7 +257,7 @@ struct SolutionPanel: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     if assistant.preferences.autoMode {
-                        Text("Auto mode types and submits verified answers by itself.")
+                        Text("Auto mode types and submits answers by itself, and tries again if one is marked wrong.")
                         Text("\(ShortcutText.describe(assistant.preferences.autoShortcut)) turns it off. Esc stops typing.")
                     } else {
                         Text("Click the first answer box in DeltaMath, then press")

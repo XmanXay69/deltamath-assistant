@@ -4,18 +4,22 @@
 //  again; search by words in the question, the answer or the topic.
 //
 
-import SwiftData
 import SwiftUI
 
 struct HistoryPanel: View {
-    @Bindable var assistant: Assistant
-    @Environment(\.modelContext) private var modelContext
-    @Query(sort: \HistoryItem.date, order: .reverse) private var items: [HistoryItem]
+    @ObservedObject var assistant: Assistant
+    @ObservedObject var history: HistoryStore
+    private var items: [HistoryEntry] { history.items }
     @State private var search = ""
     @State private var confirmingClear = false
 
-    private var shown: [HistoryItem] {
-        search.trimmingCharacters(in: .whitespaces).isEmpty ? items : items.filter { $0.matches(search) }
+    /// This tab's history only (DeltaMath or Positive Physics).
+    private var tabItems: [HistoryEntry] {
+        items.filter { ($0.site ?? Site.deltaMath.rawValue) == assistant.preferences.site.rawValue }
+    }
+
+    private var shown: [HistoryEntry] {
+        search.trimmingCharacters(in: .whitespaces).isEmpty ? tabItems : tabItems.filter { $0.matches(search) }
     }
 
     var body: some View {
@@ -23,7 +27,7 @@ struct HistoryPanel: View {
             HStack {
                 Caption("History")
                 Spacer()
-                Text("\(items.count)")
+                Text("\(tabItems.count)")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Theme.secondary)
             }
@@ -94,31 +98,29 @@ struct HistoryPanel: View {
         }
     }
 
-    private func isSelected(_ item: HistoryItem) -> Bool {
-        (assistant.shownHistoryID ?? assistant.current?.historyID) == item.persistentModelID
+    private func isSelected(_ item: HistoryEntry) -> Bool {
+        (assistant.shownHistoryID ?? assistant.current?.historyID) == item.id
     }
 
-    private func open(_ item: HistoryItem) {
+    private func open(_ item: HistoryEntry) {
         withAnimation(.smooth(duration: 0.25)) {
-            assistant.shownHistoryID = item.persistentModelID == assistant.current?.historyID ? nil : item.persistentModelID
+            assistant.shownHistoryID = item.id == assistant.current?.historyID ? nil : item.id
         }
     }
 
-    private func delete(_ item: HistoryItem) {
-        if assistant.shownHistoryID == item.persistentModelID { assistant.shownHistoryID = nil }
-        modelContext.delete(item)
-        try? modelContext.save()
+    private func delete(_ item: HistoryEntry) {
+        if assistant.shownHistoryID == item.id { assistant.shownHistoryID = nil }
+        history.delete(item)
     }
 
     private func clearAll() {
         assistant.shownHistoryID = nil
-        for item in items { modelContext.delete(item) }
-        try? modelContext.save()
+        history.deleteAll()
     }
 }
 
 private struct HistoryRow: View {
-    let item: HistoryItem
+    let item: HistoryEntry
     let selected: Bool
     @State private var hovering = false
 

@@ -26,6 +26,7 @@ nonisolated enum Topic: String, Codable, Sendable, CaseIterable {
     case trigonometry = "Trigonometry"
     case statistics = "Statistics and probability"
     case arithmetic = "Arithmetic and fractions"
+    case physics = "Physics"
     case other = "Other"
 }
 
@@ -80,6 +81,10 @@ nonisolated struct Analysis: Codable, Equatable, Sendable {
         /// height from the top-left (Auto mode clicks there). Missing in older history.
         var x: Double? = nil
         var y: Double? = nil
+        /// "dropdown" for a menu to pick from (answerLatex is then the choice's words), else typed.
+        var kind: String? = nil
+
+        var isDropdown: Bool { kind == "dropdown" }
 
         var position: CGPoint? {
             guard let x, let y, (0...1).contains(x), (0...1).contains(y) else { return nil }
@@ -91,6 +96,14 @@ nonisolated struct Analysis: Codable, Equatable, Sendable {
         var label: String       // "A", "B"… or the position "1st"
         var text: String
         var correct: Bool
+        /// Where to click to pick it, as fractions of the screenshot (Auto mode clicks there).
+        var x: Double? = nil
+        var y: Double? = nil
+
+        var position: CGPoint? {
+            guard let x, let y, (0...1).contains(x), (0...1).contains(y) else { return nil }
+            return CGPoint(x: x, y: y)
+        }
     }
 
     nonisolated struct Step: Codable, Equatable, Sendable {

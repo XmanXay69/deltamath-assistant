@@ -8,62 +8,63 @@
 
 import AppKit
 import Carbon.HIToolbox
-import Observation
+import Combine
 import SwiftUI
 
 @MainActor
-@Observable
-final class Preferences {
-    @ObservationIgnored private let defaults: UserDefaults
+final class Preferences: ObservableObject {
+    private let defaults: UserDefaults
 
     // MARK: AI
     /// "opus", "sonnet", "haiku", or "" for whatever Claude Code is set to.
-    var model: String { didSet { save(model, "model") } }
-    var effort: String { didSet { save(effort, "effort") } }
+    @Published var model: String { didSet { save(model, "model") } }
+    @Published var effort: String { didSet { save(effort, "effort") } }
     /// Solve each question a second time, independently, and compare.
-    var secondSolve: Bool { didSet { save(secondSolve, "secondSolve") } }
+    @Published var secondSolve: Bool { didSet { save(secondSolve, "secondSolve") } }
     /// The model for the second solve ("" = same as the first).
-    var secondModel: String { didSet { save(secondModel, "secondModel") } }
+    @Published var secondModel: String { didSet { save(secondModel, "secondModel") } }
     /// When the two disagree or a check fails, ask a third time with both answers.
-    var reconcile: Bool { didSet { save(reconcile, "reconcile") } }
-    var timeoutSeconds: Double { didSet { save(timeoutSeconds, "timeoutSeconds") } }
+    @Published var reconcile: Bool { didSet { save(reconcile, "reconcile") } }
+    @Published var timeoutSeconds: Double { didSet { save(timeoutSeconds, "timeoutSeconds") } }
 
     // MARK: Monitoring
-    var captureInterval: Double { didSet { save(captureInterval, "captureInterval") } }
+    @Published var captureInterval: Double { didSet { save(captureInterval, "captureInterval") } }
     /// Solve new questions by themselves (otherwise only when you press Analyze Now).
-    var autoAnalyze: Bool { didSet { save(autoAnalyze, "autoAnalyze") } }
+    @Published var autoAnalyze: Bool { didSet { save(autoAnalyze, "autoAnalyze") } }
     /// Watch the same window again when the app opens.
-    var resumeOnLaunch: Bool { didSet { save(resumeOnLaunch, "resumeOnLaunch") } }
+    @Published var resumeOnLaunch: Bool { didSet { save(resumeOnLaunch, "resumeOnLaunch") } }
     /// Longest wait for the screen to stop changing before reading it anyway (clocks, animations).
-    var maxSettleSeconds: Double { didSet { save(maxSettleSeconds, "maxSettleSeconds") } }
+    @Published var maxSettleSeconds: Double { didSet { save(maxSettleSeconds, "maxSettleSeconds") } }
 
     // MARK: Window Watcher (capture)
-    var maxLongEdge: Int { didSet { save(maxLongEdge, "maxLongEdge") } }
-    var extraDetail: Bool { didSet { save(extraDetail, "extraDetail") } }
-    var changeThreshold: Double { didSet { save(changeThreshold, "changeThreshold") } }
-    var pixelTolerance: Int { didSet { save(pixelTolerance, "pixelTolerance") } }
+    @Published var maxLongEdge: Int { didSet { save(maxLongEdge, "maxLongEdge") } }
+    @Published var extraDetail: Bool { didSet { save(extraDetail, "extraDetail") } }
+    @Published var changeThreshold: Double { didSet { save(changeThreshold, "changeThreshold") } }
+    @Published var pixelTolerance: Int { didSet { save(pixelTolerance, "pixelTolerance") } }
 
     // MARK: AutoWriter (typing)
-    var keyDelayMilliseconds: Double { didSet { save(keyDelayMilliseconds, "keyDelay") } }
-    var readBack: Bool { didSet { save(readBack, "readBack") } }
-    var autoAdvance: Bool { didSet { save(autoAdvance, "autoAdvance") } }
-    var replaceExisting: Bool { didSet { save(replaceExisting, "replaceExisting") } }
+    @Published var keyDelayMilliseconds: Double { didSet { save(keyDelayMilliseconds, "keyDelay") } }
+    @Published var readBack: Bool { didSet { save(readBack, "readBack") } }
+    @Published var autoAdvance: Bool { didSet { save(autoAdvance, "autoAdvance") } }
+    @Published var replaceExisting: Bool { didSet { save(replaceExisting, "replaceExisting") } }
     /// Ask before typing an answer that isn't verified.
-    var confirmUnverified: Bool { didSet { save(confirmUnverified, "confirmUnverified") } }
-    /// Auto mode: type and submit verified answers without being asked. Off until you turn it on.
-    var autoMode: Bool { didSet { save(autoMode, "autoMode") } }
+    @Published var confirmUnverified: Bool { didSet { save(confirmUnverified, "confirmUnverified") } }
+    /// Auto mode: type and submit every answer without being asked (and retry one marked wrong). Off until you turn it on.
+    @Published var autoMode: Bool { didSet { save(autoMode, "autoMode") } }
+    /// The tab in front: DeltaMath or Positive Physics.
+    @Published var site: Site { didSet { save(site.rawValue, "site") } }
 
     // MARK: Shortcuts
-    var enterShortcut: HotKeys.Shortcut { didSet { save(enterShortcut, "enterShortcut") } }
-    var analyzeShortcut: HotKeys.Shortcut { didSet { save(analyzeShortcut, "analyzeShortcut") } }
-    var pauseShortcut: HotKeys.Shortcut { didSet { save(pauseShortcut, "pauseShortcut") } }
-    var showShortcut: HotKeys.Shortcut { didSet { save(showShortcut, "showShortcut") } }
-    var autoShortcut: HotKeys.Shortcut { didSet { save(autoShortcut, "autoShortcut") } }
+    @Published var enterShortcut: HotKeys.Shortcut { didSet { save(enterShortcut, "enterShortcut") } }
+    @Published var analyzeShortcut: HotKeys.Shortcut { didSet { save(analyzeShortcut, "analyzeShortcut") } }
+    @Published var pauseShortcut: HotKeys.Shortcut { didSet { save(pauseShortcut, "pauseShortcut") } }
+    @Published var showShortcut: HotKeys.Shortcut { didSet { save(showShortcut, "showShortcut") } }
+    @Published var autoShortcut: HotKeys.Shortcut { didSet { save(autoShortcut, "autoShortcut") } }
 
     // MARK: Appearance
-    var appearance: AppearanceChoice { didSet { save(appearance.rawValue, "appearance"); applyAppearance() } }
-    var showPreview: Bool { didSet { save(showPreview, "showPreview") } }
-    var textSize: TextSize { didSet { save(textSize.rawValue, "textSize") } }
+    @Published var appearance: AppearanceChoice { didSet { save(appearance.rawValue, "appearance"); applyAppearance() } }
+    @Published var showPreview: Bool { didSet { save(showPreview, "showPreview") } }
+    @Published var textSize: TextSize { didSet { save(textSize.rawValue, "textSize") } }
 
     static let modelChoices: [(String, String)] = [
         ("opus", "Opus (most careful, slowest)"), ("sonnet", "Sonnet (recommended)"),
@@ -104,6 +105,7 @@ final class Preferences {
         replaceExisting = value("replaceExisting", true)
         confirmUnverified = value("confirmUnverified", true)
         autoMode = value("autoMode", false)
+        site = Site(rawValue: value("site", Site.deltaMath.rawValue)) ?? .deltaMath
         enterShortcut = shortcut("enterShortcut", Self.defaultEnter)
         analyzeShortcut = shortcut("analyzeShortcut", Self.defaultAnalyze)
         pauseShortcut = shortcut("pauseShortcut", Self.defaultPause)

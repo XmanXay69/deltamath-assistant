@@ -37,6 +37,76 @@ enum LaunchOptions {
             NSApp.terminate(nil)
             return true
         }
+        if let path = value("read-text") {
+            // The text in a picture, read the macOS 15 way and the macOS 13/14 way, to compare.
+            var output: [String: Any] = ["image": path]
+            if let data = try? Data(contentsOf: URL(fileURLWithPath: path)), let image = SheetImages.load(data, maxSide: 4000) {
+                output["newer"] = ScreenReader.lines(from: await ScreenReader.texts(in: image))
+                output["older"] = ScreenReader.lines(from: await ScreenReader.olderTexts(in: image))
+            }
+            write(output, to: value("report") ?? "/tmp/deltamath-text.json")
+            NSApp.terminate(nil)
+            return true
+        }
+        if let paths = value("solve-sheet") {
+            // Photos of a paper worksheet (comma-separated, one per page) solved like the Physical tab.
+            let report = value("report") ?? "/tmp/deltamath-sheet.json"
+            let photos = paths.split(separator: ",").compactMap { path in
+                (try? Data(contentsOf: URL(fileURLWithPath: String(path)))).flatMap { SheetImages.load($0) }
+            }
+            // --previous=report.json starts from a saved answer; then --check double-checks the
+            // whole sheet, --check-question=6 one question, and --ask="how is…" [--about=6] asks.
+            var started = Date()
+            var output: [String: Any] = ["photos": paths]
+            let encoder = JSONEncoder()
+            encoder.keyEncodingStrategy = .convertToSnakeCase
+            func json(_ value: some Encodable) throws -> Any { try JSONSerialization.jsonObject(with: encoder.encode(value)) }
+            let note = value("note") ?? "", options = assistant.preferences.claudeOptions
+            do {
+                let result: SheetResult
+                if let previous = value("previous") {
+                    let object = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: previous))) as? [String: Any]
+                    result = try SheetResult.decode(JSONSerialization.data(withJSONObject: object?["result"] ?? [:]))
+                } else {
+                    result = try await SheetEngine.solve(photos: photos, note: note, options: options)
+                }
+                output["result"] = try json(result)
+                output["seconds"] = Date().timeIntervalSince(started)
+                var check = options
+                check.effort = "high"
+                if CommandLine.arguments.contains("--check") {
+                    started = Date()
+                    output["checked"] = try json(await SheetEngine.doubleCheck(result, photos: photos, note: note, options: check))
+                    output["check_seconds"] = Date().timeIntervalSince(started)
+                }
+                if let number = value("check-question"), let question = result.questions.first(where: { $0.number == number }) {
+                    started = Date()
+                    output["checked_question"] = try json(await SheetEngine.doubleCheck(question, photos: photos, note: note, options: check))
+                    output["check_question_seconds"] = Date().timeIntervalSince(started)
+                }
+                if let question = value("ask") {
+                    var quick = options
+                    quick.effort = "medium"
+                    started = Date()
+                    output["ask"] = question
+                    output["about"] = value("about")
+                    output["answer"] = try await SheetEngine.ask(question, about: value("about"), sheet: result,
+                                                                 photos: photos, earlier: [], options: quick)
+                    output["ask_seconds"] = Date().timeIntervalSince(started)
+                }
+                write(output, to: report)
+                NSApp.terminate(nil)
+                return true
+            } catch let failure as ClaudeCLI.Failure {
+                output["error"] = failure.message
+            } catch {
+                output["error"] = error.localizedDescription
+            }
+            output["seconds"] = Date().timeIntervalSince(started)
+            write(output, to: report)
+            NSApp.terminate(nil)
+            return true
+        }
         if let path = value("key-plans"), let out = value("out") {
             // One LaTeX answer per line in, the key plans for each typing style out.
             let answers = ((try? String(contentsOfFile: path, encoding: .utf8)) ?? "")
@@ -60,9 +130,9 @@ enum LaunchOptions {
             return true
         }
         if let test = value("selftest") {
-            guard test == "practice" || test == "auto" else { return false }
+            guard ["practice", "auto", "physics"].contains(test) else { return false }
             assistant.begin()
-            await SelfTest.run(assistant, report: value("report") ?? "/tmp/deltamath-selftest.json", auto: test == "auto")
+            await SelfTest.run(assistant, report: value("report") ?? "/tmp/deltamath-selftest.json", auto: test == "auto", physics: test == "physics")
             if shouldQuit { NSApp.terminate(nil) }
             return true
         }
@@ -70,7 +140,28 @@ enum LaunchOptions {
             if let appearance = value("appearance") {
                 assistant.preferences.appearance = AppearanceChoice(rawValue: appearance) ?? .dark
             }
-            DemoData.show(value("demo") ?? "solution", in: assistant)
+            if value("demo") == "physical" {
+                // The Physical tab with photos (--sheet=a.png,b.png) and a --solve-sheet report.
+                assistant.hasScreenRecording = true
+                assistant.hasAccessibility = true
+                assistant.setPhysicalTab(true)
+                assistant.sheet.add(urls: (value("sheet") ?? "").split(separator: ",").map { URL(fileURLWithPath: String($0)) })
+                if let path = value("sheet-result"), let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let result = object["result"],
+                   let json = try? JSONSerialization.data(withJSONObject: result), let sheet = try? SheetResult.decode(json) {
+                    assistant.sheet.showSaved(sheet, seconds: object["seconds"] as? Double ?? 0)
+                    // A double-checked sheet and a quick question, when the report has them.
+                    if let checked = object["checked"], let json = try? JSONSerialization.data(withJSONObject: checked),
+                       let sheet = try? SheetResult.decode(json) {
+                        assistant.sheet.showSaved(sheet, seconds: object["seconds"] as? Double ?? 0)
+                    }
+                    if let question = object["ask"] as? String, let answer = object["answer"] as? String {
+                        assistant.sheet.showSavedChat(question, about: object["about"] as? String, answer: answer)
+                    }
+                }
+            } else {
+                DemoData.show(value("demo") ?? "solution", in: assistant)
+            }
             try? await Task.sleep(for: .seconds(1.2))
             snapshot(to: path)
             if shouldQuit { NSApp.terminate(nil) }

@@ -38,6 +38,7 @@ nonisolated struct CaptureWindow: Identifiable, Equatable, Hashable, Sendable {
     }
 
     var looksLikeDeltaMath: Bool { title.localizedCaseInsensitiveContains("deltamath") }
+    func looks(like site: Site) -> Bool { site.matches(title: title) }
 }
 
 nonisolated enum CaptureError: Error, Equatable, Sendable {
@@ -78,7 +79,7 @@ enum WindowCapture {
 
     /// The normal app windows on screen right now, DeltaMath windows first, then by app name.
     /// Menu bars, the Dock, tiny helper windows and this app's own windows are left out.
-    static func listWindows() async throws -> [CaptureWindow] {
+    static func listWindows(site: Site = .deltaMath) async throws -> [CaptureWindow] {
         let windows = try await shareableWindows(onScreenOnly: true)
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let list = windows.compactMap { window -> CaptureWindow? in
@@ -88,7 +89,7 @@ enum WindowCapture {
             return info(window)
         }
         return list.sorted {
-            if $0.looksLikeDeltaMath != $1.looksLikeDeltaMath { return $0.looksLikeDeltaMath }
+            if $0.looks(like: site) != $1.looks(like: site) { return $0.looks(like: site) }
             return ($0.appName.lowercased(), $0.title.lowercased()) < ($1.appName.lowercased(), $1.title.lowercased())
         }
     }
@@ -100,21 +101,31 @@ enum WindowCapture {
         guard let window = all.first(where: { $0.windowID == windowID }) else { throw CaptureError.windowClosed }
         guard window.isOnScreen else { throw CaptureError.notOnScreen }
 
-        // "Desktop independent window": just this window, even with others on top of it.
-        let filter = SCContentFilter(desktopIndependentWindow: window)
-        let configuration = SCStreamConfiguration()
-        let scale = CGFloat(filter.pointPixelScale)   // 2 on Retina screens
-        configuration.width = max(1, Int(window.frame.width * scale))
-        configuration.height = max(1, Int(window.frame.height * scale))
-        configuration.showsCursor = false                 // the mouse pointer would count as a "change"
-        configuration.scalesToFit = true
-
         let image: CGImage
-        do {
-            image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
-        } catch {
-            if !ScreenPermission.isGranted { throw CaptureError.noPermission }
-            throw CaptureError.failed(error.localizedDescription)
+        if #available(macOS 14, *) {
+            // "Desktop independent window": just this window, even with others on top of it.
+            let filter = SCContentFilter(desktopIndependentWindow: window)
+            let configuration = SCStreamConfiguration()
+            let scale = CGFloat(filter.pointPixelScale)   // 2 on Retina screens
+            configuration.width = max(1, Int(window.frame.width * scale))
+            configuration.height = max(1, Int(window.frame.height * scale))
+            configuration.showsCursor = false                 // the mouse pointer would count as a "change"
+            configuration.scalesToFit = true
+            do {
+                image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+            } catch {
+                if !ScreenPermission.isGranted { throw CaptureError.noPermission }
+                throw CaptureError.failed(error.localizedDescription)
+            }
+        } else {
+            // macOS 13: the older way to picture one window (also without what's on top of it).
+            guard let picture = CGWindowListCreateImage(.null, .optionIncludingWindow, windowID,
+                                                        [.boundsIgnoreFraming, .bestResolution]),
+                  picture.width > 1 else {
+                if !ScreenPermission.isGranted { throw CaptureError.noPermission }
+                throw CaptureError.failed("macOS didn't return a picture of the window")
+            }
+            image = picture
         }
         let overview = ImageTools.fit(image, sizes: sizes)
         return Frame(full: image, overview: overview, window: info(window), time: Date(),

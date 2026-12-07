@@ -19,6 +19,9 @@ import Foundation
 nonisolated struct ScreenText: Equatable, Sendable {
     var text: String
     var box: CGRect
+    /// For a short line (2 to 4 words), each word and where it is: two buttons side
+    /// by side ("No  Yes") are sometimes read as one line.
+    var words: [ScreenText] = []
 }
 
 nonisolated enum AutoRules {
@@ -34,10 +37,16 @@ nonisolated enum AutoRules {
         if feedback != nil { return .skip("This question was already answered.") }
         if entered { return .skip("This answer was already typed.") }
         if analysis.answerKind == .graph { return .skip("It's answered on a graph, so it's left to you.") }
-        if analysis.boxes.isEmpty { return .skip("It's answered by picking a choice, so it's left to you.") }
-        guard solution.isVerified else {
-            return .skip("It isn't verified (\(solution.confidence.label) confidence), so it's left to you.")
+        if analysis.boxes.isEmpty {
+            // Multiple choice: clicked when Claude said where every correct choice is.
+            let correct = analysis.correctChoices
+            if correct.isEmpty || correct.contains(where: { $0.position == nil }) {
+                return .skip("Couldn't tell which choice to click, so it's left to you.")
+            }
         }
+        if !analysis.readable { return .skip("The question couldn't be read, so it's left to you.") }
+        // Any confidence goes (you asked it to breeze through). If the site marks it
+        // wrong, Auto mode solves it again and tries once more where it can.
         return .go
     }
 
@@ -47,11 +56,38 @@ nonisolated enum AutoRules {
     /// True if a button with this text is the Submit button. Exact words only,
     /// so buttons like "Submit Assignment" or "Check Work Later" never count.
     static func isSubmitLabel(_ text: String) -> Bool {
-        let words = text.lowercased()
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
-        return submitLabels.contains(words)
+        matches(text, submitLabels)
+    }
+
+    /// True if the text is one of the labels, allowing one misread letter in each
+    /// word of 5 letters or more (text recognition reads "Problem" as "Probler"
+    /// on a squeezed full-screen picture). Short words must match exactly.
+    static func matches(_ text: String, _ labels: Set<String>) -> Bool {
+        let read = words(text).split(separator: " ").map(String.init)
+        return labels.contains { label in
+            let wanted = label.split(separator: " ").map(String.init)
+            guard wanted.count == read.count else { return false }
+            return zip(wanted, read).allSatisfy { want, got in
+                want == got || (want.count >= 5 && editDistance(want, got) <= 1)
+            }
+        }
+    }
+
+    /// The number of single-letter changes between two words.
+    static func editDistance(_ a: String, _ b: String) -> Int {
+        let a = Array(a), b = Array(b)
+        if a.isEmpty || b.isEmpty { return max(a.count, b.count) }
+        var row = Array(0...b.count)
+        for i in 1...a.count {
+            var previous = row[0]
+            row[0] = i
+            for j in 1...b.count {
+                let current = row[j]
+                row[j] = min(row[j] + 1, row[j - 1] + 1, previous + (a[i - 1] == b[j - 1] ? 0 : 1))
+                previous = current
+            }
+        }
+        return row[b.count]
     }
 
     /// The Submit button in the text read from the screen: the one line that's
@@ -67,38 +103,124 @@ nonisolated enum AutoRules {
     /// The button to press the second time: a confirm button if one appeared, else Submit again.
     static func secondSubmitButton(in texts: [ScreenText]) -> CGRect? {
         if let yes = yesButton(in: texts) { return yes }
-        let confirms = texts.filter { confirmLabels.contains(words($0.text)) }
+        let confirms = texts.filter { matches($0.text, confirmLabels) }
         if confirms.count == 1 { return confirms[0].box }
         return submitButton(in: texts)
+    }
+
+    /// The button to go on after a Correct answer: Next Problem, or Next Section at the
+    /// end of a section (exact words, once on screen; Next Problem first if both show).
+    static func nextProblemButton(in texts: [ScreenText]) -> CGRect? {
+        for labels: Set<String> in [["next problem", "next question"], ["next section"]] {
+            let found = texts.filter { matches($0.text, labels) }
+            if found.count == 1 { return found[0].box }
+        }
+        return nil
+    }
+
+    /// Where to read again, zoomed in, for the Yes and No buttons: around and below
+    /// the "Are you sure…?" question (nil if there's no such question on screen).
+    static func confirmButtonsArea(in texts: [ScreenText]) -> CGRect? {
+        let asking = QuestionTracker.withoutBrowserBars(texts).filter {
+            let line = words($0.text)
+            return line.contains("sure") || line.contains("verify") || line.contains("submit this") || line.contains("confirm")
+        }
+        guard let top = asking.map(\.box).reduce(nil, { ($0 ?? $1).union($1) }) else { return nil }
+        return CGRect(x: top.minX - 0.15, y: top.minY, width: top.width + 0.30, height: top.height + 0.28)
+            .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
     }
 
     /// DeltaMath's "Verify Solution: Are you sure…?" box: its Yes button. Only
     /// while such a question is on screen, and only a button that says just "Yes".
     static func yesButton(in texts: [ScreenText]) -> CGRect? {
-        let asking = texts.contains {
+        let asking = QuestionTracker.withoutBrowserBars(texts).contains {
             let line = words($0.text)
-            return line.contains("are you sure") || line.contains("verify solution") || line.contains("verify your")
-                || line.contains("submit this answer")
+            return line.contains("sure") || line.contains("verify") || line.contains("submit this")
+                || line.contains("confirm")
         }
         guard asking else { return nil }
-        let yes = texts.filter { ["yes", "yes submit", "yes i m sure", "yes im sure"].contains(words($0.text)) }
-        return yes.count == 1 ? yes[0].box : nil
+        let yesWords: Set<String> = ["yes", "yes submit", "yes i m sure", "yes im sure"]
+        var yes = texts.filter { yesWords.contains(words($0.text)) }.map(\.box)
+        // "No  Yes" read as one line: the Yes word inside it.
+        if yes.isEmpty {
+            yes = texts.flatMap(\.words).filter { words($0.text) == "yes" }.map(\.box)
+        }
+        return yes.count == 1 ? yes[0] : nil
     }
 
     private static func words(_ text: String) -> String {
         text.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ")
     }
 
+    /// The number in "Accuracy: 28%" (the first whole number after `word`), or nil.
+    static func percent(after word: String, in text: String) -> Int? {
+        guard let range = text.lowercased().range(of: word) else { return nil }
+        let digits = text[range.upperBound...].drop { !$0.isNumber }.prefix { $0.isNumber }
+        return Int(digits)
+    }
+
     /// How far apart (as a fraction of the picture) the two solves may place the same box.
     static let positionTolerance = 0.04
 
-    /// Where to click to put the cursor in the first answer box: the middle of
-    /// the places both solves gave. Nil if either is missing or they don't agree.
-    static func firstBoxPoint(_ solution: Solution) -> CGPoint? {
-        guard let first = solution.analysis.boxes.first, let second = solution.verification.crossCheck?.boxes.first,
-              let a = first.position, let b = second.position else { return nil }
-        guard abs(a.x - b.x) <= positionTolerance, abs(a.y - b.y) <= positionTolerance else { return nil }
+    /// The first box you type into (dropdowns are set by clicking), or nil if there's none.
+    static func firstTypedIndex(_ solution: Solution) -> Int? {
+        solution.analysis.boxes.firstIndex { !$0.isDropdown }
+    }
+
+    /// Where box `index` is: the middle of the places both solves gave when they agree,
+    /// otherwise where the first solve saw it.
+    static func boxPoint(_ solution: Solution, _ index: Int) -> CGPoint? {
+        let boxes = solution.analysis.boxes
+        guard boxes.indices.contains(index), let a = boxes[index].position else { return nil }
+        let second = solution.verification.crossCheck?.boxes
+        guard let second, second.indices.contains(index), let b = second[index].position,
+              abs(a.x - b.x) <= positionTolerance, abs(a.y - b.y) <= positionTolerance else { return a }
         return CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+    }
+
+    /// Where to click to put the cursor in the first box you type into.
+    /// (After the click, the app checks the cursor really is in an answer box.)
+    static func firstBoxPoint(_ solution: Solution) -> CGPoint? {
+        firstTypedIndex(solution).flatMap { boxPoint(solution, $0) }
+    }
+
+    /// In an open dropdown menu: the choice with the answer's words (one misread
+    /// letter allowed in longer words). Nil if it's not there, or there twice.
+    static func option(matching answer: String, in texts: [ScreenText]) -> CGRect? {
+        let wanted: Set<String> = [words(answer)]
+        let found = texts.filter { matches($0.text, wanted) }
+        return found.count == 1 ? found[0].box : nil
+    }
+
+    /// In an open menu: the one choice whose words hold the answer's words, or the
+    /// other way round ("Particles are packed more tightly" and "The particles are
+    /// packed more tightly."). Nil if none or more than one do.
+    static func closestOption(to answer: String, in texts: [ScreenText]) -> CGRect? {
+        let wanted = words(answer)
+        guard wanted.count > 3 else { return nil }
+        let found = texts.filter {
+            let read = words($0.text)
+            guard read.count > 3 else { return false }
+            return " \(read) ".contains(" \(wanted) ") || " \(wanted) ".contains(" \(read) ")
+        }
+        return found.count == 1 ? found[0].box : nil
+    }
+
+    /// The short lines in a picture of an open menu: its choices (for the status line).
+    static func menuChoices(_ texts: [ScreenText]) -> [String] {
+        texts.map(\.text).filter { $0.split(separator: " ").count <= 4 && $0.count <= 30 }
+    }
+
+    /// Does the dropdown at `point` (fractions of the picture) show the answer now?
+    /// (A closed dropdown's arrow is often read as a last "v": "Decay v".)
+    static func choiceShown(_ answer: String, near point: CGPoint, in texts: [ScreenText]) -> Bool {
+        let wanted: Set<String> = [words(answer)]
+        return texts.contains {
+            guard abs($0.box.midX - point.x) <= 0.12 && abs($0.box.midY - point.y) <= 0.05 else { return false }
+            var read = words($0.text).split(separator: " ").map(String.init)
+            if read.count > 1, let last = read.last, last.count == 1 { read.removeLast() }   // the arrow
+            return matches(read.joined(separator: " "), wanted)
+        }
     }
 
     /// Where the screenshot's picture really is on screen. Usually that's the

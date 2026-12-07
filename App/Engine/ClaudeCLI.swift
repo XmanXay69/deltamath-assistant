@@ -88,14 +88,18 @@ nonisolated enum ClaudeCLI {
 
     /// Sends `prompt` and returns Claude's JSON answer (matching `schema`) as data.
     /// `directory` holds the screenshots; Claude runs there so Read can open them.
-    @concurrent static func ask(_ prompt: String, schema: String, in directory: URL, options: Options) async throws -> Data {
+    /// Asks Claude once, with the screenshots attached to the message as pictures
+    /// (PNG data). Claude sees them right away, with no file to open first.
+    @concurrent static func ask(_ prompt: String, schema: String, pictures: [Data], in directory: URL,
+                                options: Options, system: String = Prompts.systemPrompt) async throws -> Data {
         guard let path = find() else { throw Failure.notInstalled }
         var arguments = [
             "-p",                              // headless: answer once and exit
-            "--output-format", "json",         // the reply comes as one JSON object
-            "--system-prompt", Prompts.systemPrompt,
-            "--tools", "Read",                 // the only tool Claude can use (read-only)...
-            "--allowedTools", "Read",          // ...and it may use it without asking
+            "--input-format", "stream-json",   // the message (text and pictures) comes as JSON
+            "--output-format", "stream-json",  // the reply comes as JSON lines; the last is the result
+            "--verbose",                       // (required with stream-json)
+            "--system-prompt", system,
+            "--tools", "",                     // no tools: the pictures are in the message
             "--strict-mcp-config",             // skip any MCP servers you set up (faster)
             "--no-session-persistence",        // don't fill your `claude --resume` list
             "--effort", options.effort,
@@ -105,9 +109,34 @@ nonisolated enum ClaudeCLI {
             arguments += ["--model", model]
         }
 
-        let output = try await runProcess(path: path, arguments: arguments, input: prompt,
+        let output = try await runProcess(path: path, arguments: arguments, input: message(prompt, pictures: pictures),
                                           directory: directory, timeout: options.timeoutSeconds)
-        return try structuredAnswer(stdout: output.stdout, stderr: output.stderr, status: output.status)
+        return try structuredAnswer(stdout: resultLine(output.stdout), stderr: output.stderr, status: output.status)
+    }
+
+    /// The user message as one stream-json line: the text, then each picture.
+    static func message(_ prompt: String, pictures: [Data]) -> String {
+        var content: [[String: Any]] = [["type": "text", "text": prompt]]
+        for picture in pictures {
+            let jpeg = picture.starts(with: [0xFF, 0xD8])   // the Physical tab's photos
+            content.append(["type": "image", "source": ["type": "base64", "media_type": jpeg ? "image/jpeg" : "image/png",
+                                                         "data": picture.base64EncodedString()]])
+        }
+        let line: [String: Any] = ["type": "user", "message": ["role": "user", "content": content]]
+        let data = (try? JSONSerialization.data(withJSONObject: line)) ?? Data()
+        return String(decoding: data, as: UTF8.self) + "\n"
+    }
+
+    /// The "result" line of a stream-json reply (or everything, if there's none, for the error message).
+    static func resultLine(_ stdout: Data) -> Data {
+        let lines = String(decoding: stdout, as: UTF8.self).split(separator: "\n")
+        for line in lines.reversed() {
+            let data = Data(line.utf8)
+            if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], object["type"] as? String == "result" {
+                return data
+            }
+        }
+        return stdout
     }
 
     /// Pulls the JSON answer out of Claude Code's reply.

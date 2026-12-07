@@ -84,6 +84,15 @@ struct QuestionTrackerTests {
         #expect(!QuestionTracker.sameQuestion(anchor: anchor, now: moved))
     }
 
+    @Test func aMissedBoxLabelDoesntCount() {
+        let screen = ["Problem 7 of 15", "2x + 3y = 12", "x - y = 1", "x =", "y ="]
+        let anchor = QuestionTracker.significantLines(screen)
+        // The "x =" label wasn't read this time: still the same question.
+        #expect(QuestionTracker.sameQuestion(anchor: anchor, now: QuestionTracker.significantLines(screen.filter { $0 != "x =" })))
+        // A changed equation still is a new one.
+        #expect(!QuestionTracker.sameQuestion(anchor: anchor, now: QuestionTracker.significantLines(["Problem 7 of 15", "2x + 3y = 13", "x - y = 1", "x =", "y ="])))
+    }
+
     @Test func spacingAndMinusSignsDontCount() {
         let anchor = QuestionTracker.significantLines(["2x − 3 = 7"])
         #expect(QuestionTracker.sameQuestion(anchor: anchor, now: QuestionTracker.significantLines(["2x-3=7"])))
@@ -123,5 +132,12 @@ struct QuestionTrackerTests {
         for text in ["2x + 3y = 12", "Problem 7 of 15", "Math Practice", "x = 3.5", "Round to 2 decimal places"] {
             #expect(!QuestionTracker.looksLikeAddress(text), "\(text)")
         }
+    }
+
+    @Test func unitSuperscriptMisreads() {
+        let anchor = QuestionTracker.significantLines(["Water density: 1.00 g/cm°", "(g/cm*)", "Volume: 26.4 cmº"])
+        let now = QuestionTracker.significantLines(["Water density: 1.00 g/cm®", "(g/cm»)", "Volume: 26.4 cm°"])
+        #expect(QuestionTracker.missingLines(anchor: anchor, now: now).isEmpty)
+        #expect(QuestionTracker.normalize("2·3") == "2*3")   // a real times sign stays
     }
 }

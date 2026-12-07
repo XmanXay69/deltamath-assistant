@@ -33,6 +33,10 @@ nonisolated enum QuestionTracker {
         for (from, to) in [("−", "-"), ("–", "-"), ("—", "-"), ("•", "-"), ("∙", "-"), ("×", "x"), ("·", "*"), ("’", "'")] {
             text = text.replacingOccurrences(of: from, with: to)
         }
+        // A small superscript after a unit ("cm³") is read as °, ®, º, » or * from one look
+        // to the next: leave those out so "g/cm°" and "g/cm®" are the same line.
+        text = text.filter { !"°®º»«©™".contains($0) }
+        text = text.replacing(/([a-z])\*(?=\)|$)/) { "\($0.output.1)" }
         return text.filter { !$0.isWhitespace }
     }
 
@@ -76,14 +80,19 @@ nonisolated enum QuestionTracker {
     }
 
     /// True when the question that was solved is still the one on screen: every
-    /// line with math in it is still there, exactly. Of the other lines with numbers
-    /// ("Problem 7 of 15"), up to a third may read differently: text recognition
-    /// sometimes reads the same words a little differently.
+    /// line with numbers and math in it (an equation) is still there, exactly. Of the
+    /// other lines ("Problem 7 of 15", a box label like "x ="), up to a third may read
+    /// differently: text recognition sometimes misreads or misses small text.
     static func sameQuestion(anchor: Set<String>, now: Set<String>) -> Bool {
         let missing = missingLines(anchor: anchor, now: now)
-        if missing.contains(where: hasMath) { return false }
-        let others = anchor.filter { !hasMath($0) }
+        if missing.contains(where: isEquation) { return false }
+        let others = anchor.filter { !isEquation($0) }
         return Double(missing.count) <= Double(others.count) / 3
+    }
+
+    /// Math with numbers in it: "2x+3y=12", "x^2-4". (A label like "x=" has none.)
+    static func isEquation(_ line: String) -> Bool {
+        hasMath(line) && line.contains(where: \.isNumber)
     }
 
     /// A line with an equation, inequality, exponent, fraction or root in it.
