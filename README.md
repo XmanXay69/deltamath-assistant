@@ -175,6 +175,12 @@ Code logged in with a plan that includes it (Pro or higher; the free plan doesn'
 On macOS 13 the app reads text and takes screenshots the older way, and the
 "Solving…" icon doesn't pulse; everything else is the same.
 
+**No Claude plan?** Settings → AI → Model → "On this Mac: Qwen3-VL 4B". Install
+Ollama (ollama.com), open it, and run `ollama pull qwen3-vl:4b-instruct` once (3.3 GB,
+fits in 8 GB of memory). It's free and offline but slower and less careful than
+Claude; it solved the 7-question test sheet 7/7 in 35 s on an Apple Silicon Mac. If
+your Ollama is older, pick Gemma 3 4B and run `ollama pull gemma3:4b` instead.
+
 To build it you need Xcode, XcodeGen (`brew install xcodegen`) and **AutoWriter's folder next
 to this one** (`~/Desktop/Coding/AutoWriter`), plus Claude Code logged in
 (`claude auth login`), the same as Window Watcher.

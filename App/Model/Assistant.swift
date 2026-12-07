@@ -139,7 +139,7 @@ final class Assistant: ObservableObject {
             MainActor.assumeIsolated { self?.tick() }
         }
         Task {
-            claudeProblem = await ClaudeCLI.checkSetup()?.message
+            claudeProblem = (preferences.model.hasPrefix(Ollama.prefix) ? nil : await ClaudeCLI.checkSetup()?.message)
             await refreshWindows()
             resumeLastWindow()
         }
@@ -891,7 +891,7 @@ final class Assistant: ObservableObject {
         quickLooksUntil = .distantPast
         let old = watched
         Task {
-            claudeProblem = await ClaudeCLI.checkSetup()?.message
+            claudeProblem = (preferences.model.hasPrefix(Ollama.prefix) ? nil : await ClaudeCLI.checkSetup()?.message)
             await refreshWindows()
             let window = old.flatMap { old in
                 availableWindows.first { $0.windowID == old.windowID }

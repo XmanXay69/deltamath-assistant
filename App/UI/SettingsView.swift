@@ -56,7 +56,7 @@ struct SettingsView: View {
             Section("Claude Code") {
                 LabeledContent("Status", value: assistant.claudeProblem ?? "Installed and logged in")
                 Button("Check Again") {
-                    Task { assistant.claudeProblem = await ClaudeCLI.checkSetup()?.message }
+                    Task { assistant.claudeProblem = (assistant.preferences.model.hasPrefix(Ollama.prefix) ? nil : await ClaudeCLI.checkSetup()?.message) }
                 }
             }
         }

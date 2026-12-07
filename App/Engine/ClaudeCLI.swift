@@ -92,6 +92,10 @@ nonisolated enum ClaudeCLI {
     /// (PNG data). Claude sees them right away, with no file to open first.
     @concurrent static func ask(_ prompt: String, schema: String, pictures: [Data], in directory: URL,
                                 options: Options, system: String = Prompts.systemPrompt) async throws -> Data {
+        if let model = options.model, model.hasPrefix(Ollama.prefix) {
+            return try await Ollama.ask(prompt, schema: schema, pictures: pictures, model: String(model.dropFirst(Ollama.prefix.count)),
+                                        system: system, timeout: options.timeoutSeconds)
+        }
         guard let path = find() else { throw Failure.notInstalled }
         var arguments = [
             "-p",                              // headless: answer once and exit

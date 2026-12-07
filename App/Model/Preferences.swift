@@ -69,6 +69,8 @@ final class Preferences: ObservableObject {
     static let modelChoices: [(String, String)] = [
         ("opus", "Opus (most careful, slowest)"), ("sonnet", "Sonnet (recommended)"),
         ("haiku", "Haiku (fastest, least careful)"), ("", "Claude Code's default"),
+        ("ollama:qwen3-vl:4b-instruct", "On this Mac: Qwen3-VL 4B via Ollama (free, slower)"),
+        ("ollama:gemma3:4b", "On this Mac: Gemma 3 4B via Ollama (for older Ollama)"),
     ]
     static let effortChoices = ["low", "medium", "high"]
 
@@ -124,7 +126,8 @@ final class Preferences: ObservableObject {
 
     var secondOptions: ClaudeCLI.Options {
         var options = claudeOptions
-        if !secondModel.isEmpty { options.model = secondModel }
+        // The local model answers everything, so no Claude plan is needed.
+        if !secondModel.isEmpty && !model.hasPrefix(Ollama.prefix) { options.model = secondModel }
         return options
     }
 
